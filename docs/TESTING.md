@@ -3,13 +3,32 @@
 ## Core unit tests
 
 ```sh
-cargo test -p labelforge-core
+cargo test -p labelforge-core -p labelforge-data
 ```
 
 Covers the serial pattern engine (counters, dates, check digits against
 published examples), Code 128 character-set choice, EAN check digits, QR and
 Data Matrix structure, SVG rendering of every object type, the `.lfl` round
-trip, dot snapping and the example label.
+trip, dot snapping and the example label. 0.2 adds: formulas, input rules,
+conditions and anchors, global counters under concurrent use, text wrap and
+shrink-to-fit, picture files, sheet layout, print runs from records, ZPL
+compression (encoded and decoded again), ZPL/TSPL job layout, sending to a
+TCP listener, the print history, CSV/Excel/ODS/SQLite reading and Odoo
+against a fake JSON-2 and JSON-RPC server.
+
+## Live database tests
+
+Ignored by default. With local test servers (database `lfdb`, table
+`parts(part, qty, weight, made)` with rows `('10098101', 3, 1.25, '2026-11-20')`
+and `('10098102', 1, null, null)`):
+
+```sh
+LF_TEST_DB_USER=... LF_TEST_DB_PASSWORD=... cargo test -p labelforge-data --features odbc-unix -- --ignored
+```
+
+Result on 2026-11-27 (0.2.0): PostgreSQL 16, MariaDB 10.11, and ODBC through
+unixODBC with the SQLite3 and PostgreSQL drivers: all pass. SQL Server and
+Access: not tested yet.
 
 ## Barcode decode check
 
@@ -28,6 +47,12 @@ python3 tools/decode.py barcode-check  # prints PASS/FAIL per barcode
 Result on 2026-11-27 (0.1.0): 10 of 10 PASS (Code 128 x3, Code 39, Code 93,
 EAN-13, EAN-8, ITF, QR, Data Matrix).
 
+Result on 2026-11-27 (0.2.0, Zint engine): 41 PASS, 0 FAIL, 15 SKIP (types
+zxing-cpp cannot read, such as postal codes). `tools/verify_raster.py` also
+renders through the Rust rasteriser at 203, 300 and 600 dpi and decodes those.
+A ZPL job for the example label (203 dpi) was decoded back to an image and
+its Code 128 and QR codes read correctly.
+
 ## Designer in a browser
 
 `cargo run -p labelforge-dev` then open <http://127.0.0.1:8765/>. The browser
@@ -42,5 +67,6 @@ scan the barcodes with a phone or scanner. Record the result here.
 | Date | Version | Printer | Path | Result |
 |---|---|---|---|---|
 | 2026-11-27 | 0.1.0 | (none, Linux desktop app launch check under Xvfb) | n/a | App starts, designer renders through the Rust core |
-| | | Godex 600 dpi | System driver | not yet tested |
-| | | Rebo SMS-R1 | System driver | not yet tested |
+| | 0.2.0 | Godex 600 dpi | System driver; direct ZPL (emulation) | not yet tested |
+| | 0.2.0 | Rebo SMS-R1 | System driver | not yet tested |
+| | 0.2.0 | any TSPL printer | Direct TSPL | not yet tested |

@@ -4,10 +4,20 @@ on:
     branches: [main]
   pull_request:
 jobs:
-  core:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Core tests
         run: cargo test -p labelforge-core
+      - name: Data source tests
+        run: cargo test -p labelforge-data
+  windows:
+    # Builds the Windows-only parts (ODBC/Access, MSVC build of Zint).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Core and data tests
+        run: cargo test -p labelforge-core -p labelforge-data

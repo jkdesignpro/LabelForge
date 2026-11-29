@@ -3,13 +3,14 @@
 //! The SVG is used for the on-screen designer, print preview, printing
 //! through the system driver, and PDF/PNG export.
 
-use crate::barcode;
+use crate::{barcode, text};
 use crate::model::*;
 use std::collections::HashMap;
 use std::fmt::Write;
 
 const PT_TO_MM: f64 = 25.4 / 72.0;
 
+#[derive(Debug, Clone, Default)]
 pub struct RenderOptions {
     /// Draw the label outline (designer/preview). Off when printing.
     pub outline: bool,
@@ -52,6 +53,11 @@ pub fn fill(template: &str, values: &HashMap<String, String>) -> String {
 
 pub fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Number formatting used in label SVG (up to 3 decimals).
+pub fn num(v: f64) -> String {
+    n(v)
 }
 
 fn n(v: f64) -> String {
@@ -200,8 +206,13 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
     let (x, y, w, h) = (o.x_mm, o.y_mm, o.w_mm, o.h_mm);
     match &o.kind {
         Kind::Text(t) => {
-            let size = t.size_pt * PT_TO_MM;
-            let text = fill(&t.text, values);
+            let spans: Vec<text::Span> = if t.rich {
+                text::parse_rich(&t.text, t.bold, t.italic).into_iter().map(|sp| text::Span { text: fill(&sp.text, values), ..sp }).collect()
+            } else {
+                vec![text::Span { text: fill(&t.text, values), bold: t.bold, italic: t.italic, underline: false }]
+            };
+            let spacing = if t.line_spacing > 0.0 { t.line_spacing } else { 1.2 };
+            let (size, lines) = text::fit(&spans, &t.font, t.size_pt * PT_TO_MM, w, h, t.wrap, t.shrink, spacing, 3.0 * PT_TO_MM);
             if t.inverse {
                 let _ = write!(s, r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#, n(x), n(y), n(w), n(h), esc(&t.color));
             }
@@ -209,6 +220,12 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 Align::Left => ("start", x),
                 Align::Center => ("middle", x + w / 2.0),
                 Align::Right => ("end", x + w),
+            };
+            let block = text::block_height(lines.len(), size, spacing);
+            let top = match t.valign {
+                VAlign::Top => y,
+                VAlign::Middle => y + (h - block) / 2.0,
+                VAlign::Bottom => y + h - block,
             };
             let color = if t.inverse { "#ffffff".to_string() } else { t.color.clone() };
             let _ = write!(
@@ -219,10 +236,26 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 if t.italic { "italic" } else { "normal" },
                 esc(&color), anchor
             );
-            // One <tspan> per line; first baseline at roughly the cap height.
-            for (i, line) in text.split('\n').enumerate() {
-                let by = y + size * 0.8 + i as f64 * size * 1.2;
-                let _ = write!(s, r#"<tspan x="{}" y="{}">{}</tspan>"#, n(tx), n(by), esc(line));
+            // One positioned <tspan> per line (first baseline at roughly the
+            // cap height), with a styled <tspan> per span inside it.
+            for (i, line) in lines.iter().enumerate() {
+                let by = top + size * 0.8 + i as f64 * size * spacing;
+                let _ = write!(s, r#"<tspan x="{}" y="{}">"#, n(tx), n(by));
+                for sp in &line.spans {
+                    if sp.bold == t.bold && sp.italic == t.italic && !sp.underline {
+                        s.push_str(&esc(&sp.text));
+                    } else {
+                        let _ = write!(
+                            s,
+                            r#"<tspan font-weight="{}" font-style="{}"{}>{}</tspan>"#,
+                            if sp.bold { "bold" } else { "normal" },
+                            if sp.italic { "italic" } else { "normal" },
+                            if sp.underline { r#" text-decoration="underline""# } else { "" },
+                            esc(&sp.text)
+                        );
+                    }
+                }
+                s.push_str("</tspan>");
             }
             s.push_str("</text>");
         }
@@ -250,14 +283,16 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 n(x), n(y), n(x + w), n(y + h), esc(&sh.stroke), n(sh.stroke_mm)
             );
         }
-        Kind::Image { data_uri } => {
-            if !data_uri.starts_with("data:image/") {
+        Kind::Image { data_uri, path } => {
+            let file = fill(path, values);
+            let uri = if file.trim().is_empty() { data_uri.clone() } else { image_file(file.trim())? };
+            if !uri.starts_with("data:image/") {
                 return Err("Image must be an embedded PNG, JPEG or SVG".into());
             }
             let _ = write!(
                 s,
                 r#"<image x="{}" y="{}" width="{}" height="{}" href="{}" preserveAspectRatio="xMidYMid meet"/>"#,
-                n(x), n(y), n(w), n(h), esc(data_uri)
+                n(x), n(y), n(w), n(h), esc(&uri)
             );
         }
         Kind::Barcode(b) => {
@@ -314,6 +349,38 @@ fn dot_snap(mm: f64, dpi: u32) -> f64 {
     (mm / dot).floor().max(1.0) * dot
 }
 
+/// Read a picture file for a variable image as a `data:` URI.
+fn image_file(path: &str) -> Result<String, String> {
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "svg" => "image/svg+xml",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return Err(format!("Picture '{path}': use a PNG, JPEG, SVG, GIF or WebP file")),
+    };
+    let meta = std::fs::metadata(path).map_err(|e| format!("Picture '{path}': {e}"))?;
+    if meta.len() > 20 * 1024 * 1024 {
+        return Err(format!("Picture '{path}' is larger than 20 MB"));
+    }
+    let data = std::fs::read(path).map_err(|e| format!("Picture '{path}': {e}"))?;
+    Ok(format!("data:{mime};base64,{}", base64(&data)))
+}
+
+/// Standard base64 (for embedding files and returning binary data as text).
+pub fn base64(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() { T[(v >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
 fn fill_attr(f: &str) -> String {
     if f.is_empty() { "none".into() } else { esc(f) }
 }
@@ -327,6 +394,33 @@ mod tests {
         let mut v = HashMap::new();
         v.insert("a".to_string(), "1".to_string());
         assert_eq!(fill("x{a}y{b}{{z}}", &v), "x1y{b}{z}");
+    }
+
+    #[test]
+    fn wrapped_rich_text_and_variable_picture() {
+        let mut l = Label::default();
+        l.objects = vec![Object {
+            id: "t".into(), x_mm: 0.0, y_mm: 0.0, w_mm: 30.0, h_mm: 20.0,
+            kind: Kind::Text(Text { text: "Bush <b>{part}</b> stainless steel, ground".into(), size_pt: 10.0, wrap: true, rich: true, valign: VAlign::Middle, ..Default::default() }),
+            ..Default::default()
+        }];
+        let mut v = HashMap::new();
+        v.insert("part".to_string(), "10098102".to_string());
+        let r = render_full(&l, &v, &RenderOptions::default());
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert!(r.svg.matches(r#"<tspan x="#).count() >= 2, "wrapped: {}", r.svg);
+        assert!(r.svg.contains(r#"<tspan font-weight="bold" font-style="normal">10098102</tspan>"#), "{}", r.svg);
+
+        let dir = std::env::temp_dir().join(format!("lfimg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("10098102.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>"#).unwrap();
+        l.objects[0].kind = Kind::Image { data_uri: String::new(), path: format!("{}/{{part}}.svg", dir.display()) };
+        let r = render_full(&l, &v, &RenderOptions::default());
+        assert!(r.errors.is_empty() && r.svg.contains("data:image/svg+xml;base64,"), "{:?}", r.errors);
+        v.insert("part".to_string(), "missing".to_string());
+        assert!(!render_full(&l, &v, &RenderOptions::default()).errors.is_empty());
+        assert_eq!(base64(b"Ma"), "TWE=");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -5,25 +5,12 @@
 
 use resvg::tiny_skia;
 use resvg::usvg;
-use std::sync::{Arc, OnceLock};
 
 fn options() -> usvg::Options<'static> {
-    static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    let db = DB.get_or_init(|| {
-        let mut db = usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        // Make the generic families point at a font that exists here.
-        for fam in ["Helvetica", "Arial", "Liberation Sans", "DejaVu Sans", "Segoe UI"] {
-            if db.faces().any(|f| f.families.iter().any(|(n, _)| n == fam)) {
-                db.set_sans_serif_family(fam);
-                break;
-            }
-        }
-        Arc::new(db)
-    });
+    let db = crate::text::fonts();
     let mut o = usvg::Options::default();
-    o.fontdb = db.clone();
     o.font_family = db.family_name(&usvg::fontdb::Family::SansSerif).to_string();
+    o.fontdb = db;
     o
 }
 

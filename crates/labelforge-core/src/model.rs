@@ -22,6 +22,81 @@ pub struct Label {
     pub dpi: u32,
     pub objects: Vec<Object>,
     pub variables: Vec<Variable>,
+    /// Where `Field` variables get their values when printing a batch.
+    pub data_source: Option<DataSource>,
+    /// Sheet stock (several labels per page, e.g. A4 sheets for office
+    /// printers). `None` = one label per page (roll printers).
+    pub sheet: Option<Sheet>,
+    /// RFID labels: the EPC to write, as hex digits; may use variables, e.g.
+    /// `{epc}`. Empty = not an RFID label. ZPL printers only, NOT PROVEN.
+    pub rfid_epc: String,
+}
+
+/// A page of labels: `columns` x `rows` labels of the label's size, the first
+/// at (`left_mm`, `top_mm`), the next `pitch_x_mm` to the right and
+/// `pitch_y_mm` down (pitch = label size + gap).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Sheet {
+    /// Stock name, e.g. `Avery L7160`, for the user's reference.
+    pub name: String,
+    pub page_width_mm: f64,
+    pub page_height_mm: f64,
+    pub columns: u32,
+    pub rows: u32,
+    pub left_mm: f64,
+    pub top_mm: f64,
+    pub pitch_x_mm: f64,
+    pub pitch_y_mm: f64,
+    /// Fill down each column first instead of across each row.
+    pub down_first: bool,
+}
+
+impl Sheet {
+    pub fn per_page(&self) -> u32 {
+        self.columns.max(1) * self.rows.max(1)
+    }
+
+    /// Top-left corner of label position `i` (0-based) on a page.
+    pub fn position(&self, i: u32) -> (f64, f64) {
+        let (c, r) = if self.down_first { (i / self.rows.max(1), i % self.rows.max(1)) } else { (i % self.columns.max(1), i / self.columns.max(1)) };
+        (self.left_mm + c as f64 * self.pitch_x_mm, self.top_mm + r as f64 * self.pitch_y_mm)
+    }
+}
+
+/// A table of records to print from. Passwords and API keys are never stored
+/// in the label: database and Odoo sources name a saved connection, whose
+/// secret lives in the operating system's keychain.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct DataSource {
+    /// `csv`, `excel` (xlsx/xlsm/xls/ods), `sqlite`, `postgres`, `mysql`,
+    /// `sqlserver`, `odbc` (Windows: Access, other ODBC drivers) or `odoo`.
+    pub kind: String,
+    /// File sources: the file. SQLite: the database file.
+    pub path: String,
+    /// Excel: sheet name (empty = first sheet).
+    pub sheet: String,
+    /// CSV: delimiter, empty = detect (`,` `;` tab).
+    pub delimiter: String,
+    /// Databases: saved connection name (see app settings).
+    pub connection: String,
+    /// Databases: table or view to read (or use `query`).
+    pub table: String,
+    /// Databases: a SELECT query (overrides `table`).
+    pub query: String,
+    /// Odoo: model, e.g. `product.product`, `stock.lot`.
+    pub model: String,
+    /// Odoo: fields to read (empty = sensible defaults for the model).
+    pub fields: Vec<String>,
+    /// Odoo: search domain as JSON, e.g. `[["default_code","ilike","ABC"]]`.
+    pub domain: String,
+    /// Only print records where this formula is true (empty = all).
+    pub filter: String,
+    /// Column holding how many labels to print per record (empty = 1 each).
+    pub quantity_column: String,
+    /// Maximum records to read (0 = 10 000).
+    pub limit: u32,
 }
 
 impl Default for Label {
@@ -35,6 +110,9 @@ impl Default for Label {
             dpi: 600,
             objects: Vec::new(),
             variables: Vec::new(),
+            data_source: None,
+            sheet: None,
+            rfid_epc: String::new(),
         }
     }
 }
@@ -124,8 +202,15 @@ pub enum Kind {
     /// A line from the object's top-left corner to its bottom-right corner.
     Line(Shape),
     Barcode(Barcode),
-    /// An embedded image, stored as a `data:` URI so the label file is self-contained.
-    Image { data_uri: String },
+    /// An image. `data_uri` is embedded in the label file. `path` (optional)
+    /// is a file path that may use variables, e.g. `P:\photos\{part}.png`:
+    /// the picture is read from disk for each label (variable picture), and
+    /// `data_uri` is only a placeholder for the designer.
+    Image {
+        data_uri: String,
+        #[serde(default)]
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -150,6 +235,24 @@ pub struct Text {
     pub color: String,
     /// White text on a filled box.
     pub inverse: bool,
+    /// Break lines at word boundaries to fit the box width.
+    pub wrap: bool,
+    /// Make the font smaller (down to 3 pt) until the text fits the box.
+    pub shrink: bool,
+    /// Allow `<b>bold</b>`, `<i>italic</i>` and `<u>underline</u>` in the text.
+    pub rich: bool,
+    /// Line height as a multiple of the font size.
+    pub line_spacing: f64,
+    pub valign: VAlign,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VAlign {
+    #[default]
+    Top,
+    Middle,
+    Bottom,
 }
 
 impl Default for Text {
@@ -163,6 +266,11 @@ impl Default for Text {
             align: Align::Left,
             color: "#000000".into(),
             inverse: false,
+            wrap: false,
+            shrink: false,
+            rich: false,
+            line_spacing: 1.2,
+            valign: VAlign::Top,
         }
     }
 }

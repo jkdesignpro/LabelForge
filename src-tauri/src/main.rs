@@ -1,6 +1,8 @@
 // LabelForge desktop app. Free software under the GNU AGPL v3 or later.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod data;
+mod printing;
 mod settings;
 
 use labelforge_core::api;
@@ -17,6 +19,12 @@ fn render(req: serde_json::Value) -> Result<serde_json::Value, String> {
 fn render_run(req: serde_json::Value) -> Result<serde_json::Value, String> {
     let req: api::RunRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
     serde_json::to_value(api::render_run(req)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn render_pages(req: serde_json::Value) -> Result<Vec<String>, String> {
+    let req: api::RunRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
+    api::render_pages(req)
 }
 
 #[tauri::command]
@@ -135,7 +143,7 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![render, render_run, symbologies, example_label, open_label, save_label, export_file, export_binary, print_page, get_settings, save_settings, pick_folder, peek_counters, reserve_counters, list_counters, set_counter])
+        .invoke_handler(tauri::generate_handler![render, render_run, render_pages, symbologies, example_label, open_label, save_label, export_file, export_binary, print_page, get_settings, save_settings, pick_folder, peek_counters, reserve_counters, list_counters, set_counter, data::load_data, data::data_sheets, data::pick_data_file, data::save_connection, data::delete_connection, data::test_connection, printing::list_queues, printing::save_printer, printing::delete_printer, printing::print_direct, printing::test_printer, printing::log_print, printing::print_history])
         .run(tauri::generate_context!())
         .expect("error while running LabelForge");
 }

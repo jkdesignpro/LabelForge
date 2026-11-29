@@ -10,10 +10,11 @@ pub struct Settings {
     /// Folder for global counters. Empty = the app's own data folder.
     /// Point several computers at one network folder to share counters.
     pub counter_dir: String,
-    /// Printers set up for direct printing (see printing.rs).
-    pub printers: Vec<serde_json::Value>,
-    /// Odoo connections (passwords/API keys are kept in the OS keychain, not here).
-    pub odoo: Vec<serde_json::Value>,
+    /// Label printers set up for direct printing (see printing.rs).
+    pub printers: Vec<labelforge_core::printer::Printer>,
+    /// Saved database and Odoo connections. Passwords and API keys are kept
+    /// in the OS keychain (see data.rs), never in this file.
+    pub connections: Vec<labelforge_data::Connection>,
     /// Folder for the print history log. Empty = app data folder.
     pub history_dir: String,
 }
@@ -49,5 +50,14 @@ pub fn counter_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         Ok(data_dir(app)?.join("counters"))
     } else {
         Ok(PathBuf::from(s.counter_dir))
+    }
+}
+
+pub fn history_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let s = load(app);
+    if s.history_dir.trim().is_empty() {
+        Ok(data_dir(app)?.join("history"))
+    } else {
+        Ok(PathBuf::from(s.history_dir))
     }
 }

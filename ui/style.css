@@ -82,3 +82,27 @@ dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; ma
 }
 details.rules { margin: 4px 0; }
 details.rules summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.datapreview { max-height: 260px; overflow: auto; border: 1px solid var(--line); margin-top: 6px; }
+.datapreview:empty { display: none; }
+.datapreview table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.datapreview th, .datapreview td { border-bottom: 1px solid #e2dfd8; padding: 2px 6px; text-align: left; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.datapreview th { position: sticky; top: 0; background: var(--panel); }
+.datapreview tr.cur td { background: #dbe6f3; }
+.datapreview tbody tr { cursor: pointer; }
+#datapanel .nav { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
+#datapanel .nav span { flex: 1; text-align: center; }
+#dataform, #connform { min-width: 560px; }
+#connerr.ok { color: #1e6b2f; }
+.band { position: absolute; border: 1px dashed var(--sel); background: rgba(31, 95, 168, .08); pointer-events: none; }
+.btngrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 6px 0; }
+.ruler { position: absolute; pointer-events: none; color: #555; }
+.ruler svg { display: block; overflow: visible; }
+.ruler line { stroke: #777; stroke-width: 1; }
+.ruler text { font-size: 9px; fill: #555; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.ruler.x { left: 0; top: -22px; }
+.ruler.y { top: 0; left: -22px; }
+.symgrid { display: grid; grid-template-columns: repeat(6, 76px); gap: 6px; max-height: 60vh; overflow: auto; }
+.symgrid button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font-size: 11px; }
+.symgrid button img { width: 40px; height: 40px; }
+.symgrid h4 { grid-column: 1 / -1; margin: 6px 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+#stockname { flex: 1; }

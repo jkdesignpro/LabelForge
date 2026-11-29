@@ -7,8 +7,10 @@ pub mod counters;
 pub mod expr;
 pub mod model;
 pub mod pattern;
+pub mod printer;
 pub mod raster;
 pub mod render;
+pub mod text;
 
 pub use model::*;
 
@@ -29,6 +31,9 @@ pub struct Run<'a> {
     pub counters: Option<&'a HashMap<String, i64>>,
     /// Apply prompt input rules (on when printing, off in the designer).
     pub check_rules: bool,
+    /// The data record (column -> value) this label prints from. Every
+    /// column can be used as `{column}`; `Field` variables read one column.
+    pub record: Option<&'a HashMap<String, String>>,
 }
 
 /// Work out every variable's value for one label in a print run.
@@ -37,25 +42,35 @@ pub struct Run<'a> {
 /// counters and dates, then formulas in the order they are listed (so a
 /// formula can use an earlier formula).
 pub fn resolve_values(label: &Label, inputs: &HashMap<String, String>, index: i64, now: NaiveDateTime) -> Result<HashMap<String, String>, String> {
-    resolve(label, &Run { index, inputs: Some(inputs), counters: None, check_rules: true }, now)
+    resolve(label, &Run { index, inputs: Some(inputs), check_rules: true, ..Default::default() }, now)
 }
 
 pub fn resolve(label: &Label, run: &Run, now: NaiveDateTime) -> Result<HashMap<String, String>, String> {
     let empty = HashMap::new();
     let inputs = run.inputs.unwrap_or(&empty);
-    let mut values: HashMap<String, String> = inputs.clone();
+    // Record columns first, so variables and typed values win over them.
+    let mut values: HashMap<String, String> = run.record.cloned().unwrap_or_default();
+    values.extend(inputs.iter().map(|(k, v)| (k.clone(), v.clone())));
     for v in &label.variables {
         match &v.source {
+            // A variable always wins over a record column of the same name;
+            // only typed values (inputs) replace fixed values and defaults.
             VarSource::Fixed { value } => {
-                values.entry(v.name.clone()).or_insert_with(|| value.clone());
+                values.insert(v.name.clone(), inputs.get(&v.name).unwrap_or(value).clone());
             }
             VarSource::Prompt { default, rules, .. } => {
-                let given = values.get(&v.name).cloned().unwrap_or_else(|| default.clone());
+                let given = inputs.get(&v.name).cloned().unwrap_or_else(|| default.clone());
                 let checked = if run.check_rules { rules.check(&v.name, &given)? } else { given };
                 values.insert(v.name.clone(), checked);
             }
-            VarSource::Field { default, .. } => {
-                values.entry(v.name.clone()).or_insert_with(|| default.clone());
+            VarSource::Field { column, default } => {
+                if let Some(given) = inputs.get(&v.name) {
+                    values.insert(v.name.clone(), given.clone());
+                } else {
+                    let col = if column.is_empty() { &v.name } else { column };
+                    let val = run.record.and_then(|r| r.get(col)).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| default.clone());
+                    values.insert(v.name.clone(), val);
+                }
             }
             _ => {}
         }
@@ -146,7 +161,7 @@ mod v02_tests {
         let mut counters = HashMap::new();
         counters.insert("shop".to_string(), 500);
         let run = |inputs: &HashMap<String, String>, idx: i64| {
-            resolve(&l, &Run { index: idx, inputs: Some(inputs), counters: Some(&counters), check_rules: true }, now)
+            resolve(&l, &Run { index: idx, inputs: Some(inputs), counters: Some(&counters), check_rules: true, record: None }, now)
         };
         assert!(run(&inputs, 0).unwrap_err().contains("required"));
         inputs.insert("part".into(), "1009x".into());
