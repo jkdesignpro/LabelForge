@@ -39,7 +39,7 @@ Two paths, so almost any printer works:
    resolution, so it matches the designer exactly. Languages:
    - ZPL II (Zebra and many emulations) ✅ 0.2
    - TSPL (TSC and many low-cost printers) ✅ 0.2, not yet proven on a printer
-   - EZPL (Godex) native: later; Godex models with ZPL emulation can use ZPL now
+   - EZPL (Godex) native: later; Godex models with ZPL emulation (such as the RT863i) can use ZPL now
    - DPL (Datamax/Honeywell), later
    - SBPL (SATO), later
 
@@ -47,7 +47,7 @@ Jacob's printers right now:
 
 | Printer | Plan |
 |---|---|
-| Godex, 600 dpi | Driver path, or direct ZPL if the model has ZPL emulation (GZPL). Native EZPL once the exact model is known and its manual checked. |
+| Godex RT863i (600 dpi, 105.6 mm print width, USB and Ethernet) | Its datasheet lists EZPL, GEPL, GZPL and GDPL with automatic switching, so LabelForge's direct ZPL should work as is (set the printer to ZPL, 600 dpi). Not yet tested on the printer. Native EZPL later if ZPL has problems. |
 | Rebo Systems SMS-R1 (colour print and cut) | Driver path for colour printing first. Contour cutting needs research into how the SMS-R1 receives cut paths (likely its own software or a cut-line spot colour in PDF). |
 
 ## Feature list (parity target)
