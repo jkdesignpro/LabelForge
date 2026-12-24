@@ -285,6 +285,20 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal(await p.inputValue('[data-p2=port]'), '9180');
     await p.selectOption('#prntype', 'zpl');
     assert.equal(await p.inputValue('[data-p2=port]'), '9100');
+    // A SATO printer keeps its own darkness, speed and cutter: only the picture is sent.
+    await p.selectOption('#prntype', 'sbpl');
+    assert.match(await p.textContent('#prnfields'), /NOT PROVEN on a real SATO printer/);
+    assert.deepEqual([await p.$('[data-p2=darkness]'), await p.$('[data-p2=mode]'), await p.$('[data-p2=check_first]'), await p.isDisabled('#prnstatus')], [null, null, null, true]);
+    await p.fill('[data-p2=name]', 'Line SATO');
+    await p.fill('[data-p2=host]', '127.0.0.1');
+    await p.fill('[data-p2=port]', String(printer.address().port));
+    await p.press('[data-p2=port]', 'Tab');
+    printed = '';
+    await p.click('#prntest');
+    await p.waitForSelector('#prnerr:has-text("Test label sent")');
+    await wait(300);
+    assert(/^\x1bA\x1bA1\d{8}\x1bV\d+\x1bH\d+\x1bGB\d{6}/.test(printed) && printed.endsWith('\x1bQ1\x1bZ'), JSON.stringify(printed.slice(0, 40)));
+    await shot('printer-sato');
     await p.click('#prndlg menu button[value=cancel]');
   });
 

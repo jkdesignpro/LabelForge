@@ -369,6 +369,59 @@ pub fn ezpl_job(labels: &[JobLabel], p: &Printer, label_w_mm: f64, label_h_mm: f
     out
 }
 
+/// Build an SBPL job (SATO). NOT PROVEN on a SATO printer yet.
+///
+/// Commands are from SATO's CL4NX/CL6NX Programming Reference, each after
+/// ESC (1B hex): `A` starts and `Z` ends an item; `A1` + height and width in
+/// dots (4 digits each, or `V`height`H`width) is the media size; `V` and `H`
+/// are the print position in dots, counted from 1; `GB` + 3 digits bytes
+/// across + 3 digits rows of 8 dots + data is a picture in binary (a 1 bit
+/// prints; the manual's own example of a frame only gives a frame with the
+/// highest bit on the left); `Q` + number is the quantity, up to 999999.
+/// The picture is the part of the label that has something on it.
+/// Darkness, speed, sensor and cutter are left as set on the printer.
+pub fn sbpl_job(labels: &[JobLabel], p: &Printer) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    fn cmd(out: &mut Vec<u8>, s: &str) {
+        out.push(0x1b);
+        out.extend_from_slice(s.as_bytes());
+    }
+    for (l, copies) in runs(labels, p) {
+        let m = adjust(&l.bitmap, p);
+        cmd(&mut out, "A");
+        cmd(&mut out, &if m.height < 9999 && m.width < 9999 { format!("A1{:04}{:04}", m.height, m.width) } else { format!("A1V{}H{}", m.height, m.width) });
+        let bpr = m.bytes_per_row as usize;
+        let rows: Vec<&[u8]> = m.data.chunks(bpr).collect();
+        let inked = |r: &&[u8]| r.iter().any(|b| *b != 0);
+        // Only the part of the label that has something on it is sent.
+        if let (Some(top), Some(bottom)) = (rows.iter().position(inked), rows.iter().rposition(inked)) {
+            let used = |c: usize| rows[top..=bottom].iter().any(|r| r[c] != 0);
+            let first = (0..bpr).find(|c| used(*c)).unwrap_or(0);
+            let last = (first..bpr).rev().find(|c| used(*c)).unwrap_or(first);
+            // One picture is at most 999 bytes across and 999 times 8 rows down.
+            for y in (top..=bottom).step_by(999 * 8) {
+                let units = (bottom + 1 - y).div_ceil(8).min(999);
+                for from in (first..=last).step_by(999) {
+                    let to = (from + 998).min(last);
+                    cmd(&mut out, &format!("V{}", y + 1));
+                    cmd(&mut out, &format!("H{}", from * 8 + 1));
+                    cmd(&mut out, &format!("GB{:03}{:03}", to - from + 1, units));
+                    for r in y..y + units * 8 {
+                        // Rows are sent in eights: the last ones may lie below the label.
+                        match rows.get(r) {
+                            Some(row) => out.extend_from_slice(&row[from..=to]),
+                            None => out.extend(std::iter::repeat_n(0u8, to - from + 1)),
+                        }
+                    }
+                }
+            }
+        }
+        cmd(&mut out, &format!("Q{copies}"));
+        cmd(&mut out, "Z");
+    }
+    out
+}
+
 /// Build the job for a printer's language.
 pub fn job(labels: &[JobLabel], p: &Printer, label_w_mm: f64, label_h_mm: f64) -> Result<Vec<u8>, String> {
     match p.language.as_str() {
@@ -376,6 +429,8 @@ pub fn job(labels: &[JobLabel], p: &Printer, label_w_mm: f64, label_h_mm: f64) -
         "tspl" => Ok(tspl_job(labels, p, label_w_mm, label_h_mm)),
         "ezpl" if labels.iter().any(|l| l.rfid_epc.is_some()) => Err("RFID writing is only available for ZPL printers".into()),
         "ezpl" => Ok(ezpl_job(labels, p, label_w_mm, label_h_mm)),
+        "sbpl" if labels.iter().any(|l| l.rfid_epc.is_some()) => Err("RFID writing is only available for ZPL printers".into()),
+        "sbpl" => Ok(sbpl_job(labels, p)),
         l => Err(format!("Printer language '{l}' is not supported for direct printing")),
     }
 }
@@ -675,6 +730,82 @@ mod tests {
         let j = ezpl_job(&labels, &Printer { mode: "cut".into(), media: "continuous".into(), ..p.clone() }, 100.0, 50.0);
         assert_eq!(read_ezpl(&j, 500, 40).len(), 4);
         assert!(j.starts_with(b"^Q50,0,0\r"));
+        let rfid = [JobLabel { bitmap: sample(), rfid_epc: Some("3034".into()) }];
+        assert!(job(&rfid, &p, 100.0, 50.0).is_err());
+    }
+
+    /// What an SBPL job prints: (copies, bitmap) for each item.
+    fn read_sbpl(job: &[u8]) -> Vec<(u32, Mono)> {
+        let (mut out, mut i, mut m, mut at) = (Vec::new(), 0, None::<Mono>, (0usize, 0usize));
+        let number = |i: &mut usize| { let from = *i; while job[*i].is_ascii_digit() { *i += 1; } std::str::from_utf8(&job[from..*i]).unwrap().parse::<usize>().unwrap() };
+        while i < job.len() {
+            assert_eq!(job[i], 0x1b, "a command starts with ESC at {i}");
+            i += 1;
+            match job[i] {
+                b'A' if job.get(i + 1) == Some(&b'1') => {
+                    let (h, w) = (std::str::from_utf8(&job[i + 2..i + 6]).unwrap().parse::<u32>().unwrap(), std::str::from_utf8(&job[i + 6..i + 10]).unwrap().parse::<u32>().unwrap());
+                    m = Some(Mono { width: w, height: h, bytes_per_row: w.div_ceil(8), data: vec![0; (w.div_ceil(8) * h) as usize] });
+                    i += 10;
+                }
+                b'A' => i += 1,
+                b'V' => { i += 1; at.1 = number(&mut i) - 1; }
+                b'H' => { i += 1; at.0 = number(&mut i) - 1; }
+                b'G' => {
+                    assert_eq!(job[i + 1], b'B');
+                    let (across, down) = (std::str::from_utf8(&job[i + 2..i + 5]).unwrap().parse::<usize>().unwrap(), std::str::from_utf8(&job[i + 5..i + 8]).unwrap().parse::<usize>().unwrap());
+                    i += 8;
+                    let m = m.as_mut().unwrap();
+                    assert_eq!(at.0 % 8, 0);
+                    for (r, row) in job[i..i + across * down * 8].chunks(across).enumerate() {
+                        // Rows below the label are padding and must be empty.
+                        if at.1 + r >= m.height as usize { assert!(row.iter().all(|b| *b == 0)); continue; }
+                        let start = (at.1 + r) * m.bytes_per_row as usize + at.0 / 8;
+                        m.data[start..start + across].copy_from_slice(row);
+                    }
+                    i += across * down * 8;
+                }
+                b'Q' => { i += 1; out.push((number(&mut i) as u32, m.take().unwrap())); }
+                b'Z' => i += 1,
+                other => panic!("unknown command {}", other as char),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn sbpl_jobs() {
+        let mut other = sample();
+        other.data[3] ^= 0xff;
+        let l = |b: &Mono| JobLabel { bitmap: b.clone(), rfid_epc: None };
+        let labels = vec![l(&sample()), l(&sample()), l(&sample()), l(&other)];
+        let p = Printer { language: "sbpl".into(), dpi: 203, ..Default::default() };
+        let j = job(&labels, &p, 62.5, 5.0).unwrap();
+        // Start, then the media size: height before width, in dots.
+        assert!(j.starts_with(b"\x1bA\x1bA100400500\x1bV"), "{}", String::from_utf8_lossy(&j[..40]));
+        assert_eq!(j.iter().filter(|b| **b == 0x1b).count() >= 12, true);
+        assert!(j.ends_with(b"\x1bQ1\x1bZ"));
+        // The same picture comes back, three copies of the first.
+        assert_eq!(read_sbpl(&j), vec![(3, sample()), (1, other)]);
+        // A height that is not a multiple of 8: the last rows are filled up with white.
+        let mut odd = sample();
+        odd.height = 37;
+        odd.data.truncate(37 * odd.bytes_per_row as usize);
+        odd.data[36 * odd.bytes_per_row as usize] = 0x80;
+        assert_eq!(read_sbpl(&sbpl_job(&[l(&odd)], &p)), vec![(1, odd)]);
+        // One dot: the picture is one byte across and 8 rows down, placed at its byte.
+        let mut dot = Mono { width: 64, height: 40, bytes_per_row: 8, data: vec![0; 320] };
+        dot.data[20 * 8 + 3] = 0x01;
+        assert_eq!(sbpl_job(&[l(&dot), l(&dot)], &p), [&b"\x1bA\x1bA100400064\x1bV21\x1bH25\x1bGB001001\x01"[..], &[0u8; 7], b"\x1bQ2\x1bZ"].concat());
+        // A long label goes in pictures of at most 999 times 8 rows.
+        let mut long = Mono { width: 8, height: 8000, bytes_per_row: 1, data: vec![0; 8000] };
+        (long.data[0], long.data[7999]) = (0xff, 0xff);
+        let j = sbpl_job(&[l(&long)], &p);
+        assert!(j.starts_with(b"\x1bA\x1bA180000008\x1bV1\x1bH1\x1bGB001999\xff"));
+        assert_eq!(&j[28 + 7992..28 + 7992 + 18], b"\x1bV7993\x1bH1\x1bGB001001");
+        assert_eq!(read_sbpl(&j), vec![(1, long)]);
+        // An empty label still feeds.
+        let blank = Mono { width: 16, height: 8, bytes_per_row: 2, data: vec![0; 16] };
+        assert_eq!(sbpl_job(&[l(&blank)], &p), b"\x1bA\x1bA100080016\x1bQ1\x1bZ");
         let rfid = [JobLabel { bitmap: sample(), rfid_epc: Some("3034".into()) }];
         assert!(job(&rfid, &p, 100.0, 50.0).is_err());
     }

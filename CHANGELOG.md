@@ -2,6 +2,26 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.12.0] - 2026-12-24
+
+SATO and Honeywell printers.
+
+### Added
+- **SATO printers**: a new printer type *SATO (SBPL)* sends labels in SATO's
+  own language. Made from SATO's programming manual for the CL4NX and CL6NX.
+  **NOT PROVEN on a real SATO printer yet.** Darkness, speed, label sensor
+  and cutter stay as they are set on the printer.
+- **Honeywell printers**: they understand ZPL when set to *ZSim2*, so they
+  work with the ZPL printer type, which now says so. NOT PROVEN on a real
+  Honeywell printer yet.
+- docs/PRINTERS.md: which printers work and how, what is sent to a SATO
+  printer, and the makers' manuals it comes from.
+
+### Not in this version
+- Honeywell's own languages (DPL, Fingerprint, IPL). The Datamax manual does
+  not settle which way up a stored picture prints, so DPL waits for a
+  printer to try it on. See docs/PRINTERS.md.
+
 ## [0.11.0] - 2026-12-24
 
 Print from a phone or a browser.

@@ -13,7 +13,7 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.11
+## What works in 0.12
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
   sheet stock (several labels per page, skip used positions); 20 templates to
@@ -47,8 +47,10 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 - **Data**: CSV, Excel/ODS, SQLite, PostgreSQL, MySQL/MariaDB, SQL Server,
   ODBC/Access (Windows), Odoo, or a list typed in the label. Filter records, take the label count from a
   column, tick which records print. Passwords stay in the system keychain.
-- **Printing**: direct to Zebra (ZPL), Godex (EZPL) and TSC (TSPL) printers
-  over the network or USB with status check, to any other installed printer
+- **Printing**: direct to Zebra (ZPL), Godex (EZPL), TSC (TSPL) and SATO
+  (SBPL) printers over the network or USB, with status check (not SATO);
+  Honeywell printers through their ZSim2 setting; see
+  [docs/PRINTERS.md](docs/PRINTERS.md). Or to any other installed printer
   with one click, or through the system print dialog. Print part of a run,
   and reprint any earlier run with the same numbers from the print history.
 - **When a printer cannot print**: a backup printer prints instead, or the
@@ -86,6 +88,7 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 - **Export**: PNG, PDF (whole run) and SVG. Label files are `.lfl` (JSON).
 
 **NOT PROVEN** on real hardware or servers yet: the Rebo SMS-R1, EZPL, TSPL,
+SATO (SBPL), Honeywell through ZSim2,
 cutter/peel modes, RFID, Godex printers through ZPL emulation, printing both
 sides through a printer driver, asking a printer if it is ready before a job,
 email alerts against a real mail server, weighing scales, the page for phones on a real phone, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).

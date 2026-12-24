@@ -2999,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "labelforge"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "keyring",
  "labelforge-core",
@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "labelforge-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cc",
  "chrono",
@@ -3030,7 +3030,7 @@ dependencies = [
 
 [[package]]
 name = "labelforge-data"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "calamine",
  "chrono",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "labelforge-dev"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "labelforge-core",
  "labelforge-data",

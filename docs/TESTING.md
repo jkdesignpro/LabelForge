@@ -53,6 +53,12 @@ printing, the name of the person in the history. Not tried: a real phone on
 a real Wi-Fi network (the interface test uses a browser set to the size of a
 phone, on the same computer).
 
+0.12 adds: the job for a SATO printer, read back by a program that
+understands the commands LabelForge sends (size, position, picture,
+quantity); a label that is not a multiple of 8 dots high, a single dot, and a
+label longer than one picture may be. Not tried: a real SATO or Honeywell
+printer.
+
 ### The Windows parts on Linux
 
 With `mingw-w64` and `wine` the Windows printing code runs without Windows
@@ -153,4 +159,6 @@ scan the barcodes with a phone or scanner. Record the result here.
 | | 0.4.0 | Godex RT863i (600 dpi) | Godex (EZPL); ZPL emulation; driver | not yet tested |
 | | 0.4.0 | Rebo SMS-R1 | Rebo's Windows driver, see [SMS-R1.md](SMS-R1.md) | not yet tested |
 | | 0.4.0 | any TSPL printer | Direct TSPL | not yet tested |
+| | 0.12.0 | any SATO printer | SATO (SBPL), see [PRINTERS.md](PRINTERS.md) | not yet tested |
+| | 0.12.0 | any Honeywell printer | ZPL with the printer set to ZSim2, see [PRINTERS.md](PRINTERS.md) | not yet tested |
 | | 0.10.0 | any weighing scale | Network or serial port, see [SCALES.md](SCALES.md) | not yet tested |

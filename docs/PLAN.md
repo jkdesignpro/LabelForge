@@ -104,6 +104,7 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Batches with header and end labels, cut after each batch (0.8).
 - ✅ Weighing scales, and forms: print screens of your own that print one or more labels (0.10).
 - ✅ Printing from a phone or a browser, through a page that LabelForge serves (0.11).
+- ✅ SATO printers in their own language SBPL; Honeywell through ZSim2 (0.12). See [PRINTERS.md](PRINTERS.md).
 - 💭 Store artwork in the printer; records of a data source on the phone page.
 
 ## Releases
@@ -121,8 +122,8 @@ Status: ✅ done, 🔜 planned, 💭 later.
 | 0.9 ✅ | Print queue, backup printer, email alerts. |
 | 0.10 ✅ | Weighing scales and forms. |
 | 0.11 ✅ | Printing from a phone or browser. |
-| 0.12 | SATO and Honeywell languages; fixes from the first Godex and SMS-R1 prints. |
-| Later | Records of a data source on the phone page; store artwork in the printer. |
+| 0.12 ✅ | SATO printers (SBPL); Honeywell printers through ZSim2 (ZPL). |
+| Later | Fixes from the first Godex and SMS-R1 prints; Honeywell's own DPL once there is a printer to try it on; records of a data source on the phone page; store artwork in the printer. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 
 Every change goes in [CHANGELOG.md](../CHANGELOG.md) and ships with a version number.

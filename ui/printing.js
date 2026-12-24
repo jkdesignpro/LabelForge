@@ -184,9 +184,10 @@ $('#printdlg').addEventListener('close', async () => {
 const BASE = { name: '', language: 'zpl', model: '', connection: 'tcp', host: '', port: 9100, queue: '', dpi: 203, darkness: -1, speed: 0, offset_x_mm: 0, offset_y_mm: 0, media: 'gap', gap_mm: 3, mode: 'tear', threshold: 160, upside_down: false, quarter_turn: false, ribbon: '', driver_settings: '', key: '' };
 // [key, name, settings]
 const TYPES = [
-  ['zpl', 'Zebra, or any printer that understands ZPL', { language: 'zpl', model: '' }],
+  ['zpl', 'Zebra, Honeywell (ZSim2), or any printer that understands ZPL', { language: 'zpl', model: '' }],
   ['ezpl', 'Godex (EZPL)', { language: 'ezpl', model: '' }],
   ['tspl', 'TSC and compatibles (TSPL)', { language: 'tspl', model: '' }],
+  ['sbpl', 'SATO (SBPL)', { language: 'sbpl', model: '' }],
   ['sms-r1', 'Rebo SMS-R1 (print and cut)', { language: 'driver', model: 'sms-r1', dpi: 300 }],
   ['driver', 'Any other printer installed on this computer', { language: 'driver', model: '' }],
   ['remote', 'A printer shared by LabelForge on another computer', { connection: 'remote', port: 9180, model: '' }],
@@ -224,18 +225,22 @@ function prnFields() {
     h += sel('Connection', 'connection', [['tcp', 'Network'], ['queue', 'USB (print queue on this computer)']]);
     h += p.connection === 'tcp' ? inp('IP address / name', 'host', 'text', 'placeholder="192.168.1.50"') + inp('Port', 'port', 'number', 'min="1" max="65535"') : list('Queue', queues);
     h += dpi;
-    h += inp('Darkness', 'darkness', 'number', `min="-1" max="${{ zpl: 30, tspl: 15, ezpl: 19 }[p.language]}" title="-1 = keep the printer's setting"`);
-    h += inp('Speed in/s', 'speed', 'number', 'min="0" max="14" title="0 = keep the printer\'s setting"');
-    h += '<p class="hint">Darkness -1 and speed 0 leave the printer as it is set.</p>';
-    h += sel('Print method', 'ribbon', [['', "Keep the printer's setting"], ['transfer', 'With a ribbon'], ['direct', 'Heat-sensitive labels']]);
-    h += sel('Media', 'media', [['gap', 'Labels with gaps'], ['mark', 'Black mark'], ['continuous', 'Continuous']]);
-    if (p.language !== 'zpl') h += inp('Gap mm', 'gap_mm', 'number', 'step="0.1" min="0"');
-    h += sel('After printing', 'mode', [['tear', 'Tear off'], ['peel', 'Peel off'], ['cut', 'Cut every label'], ['cut_end', 'Cut at the end of the job']]);
+    const own = p.language !== 'sbpl'; // SATO: these stay as set on the printer
+    if (own) h += inp('Darkness', 'darkness', 'number', `min="-1" max="${{ zpl: 30, tspl: 15, ezpl: 19 }[p.language]}" title="-1 = keep the printer's setting"`);
+    if (own) {
+      h += inp('Speed in/s', 'speed', 'number', 'min="0" max="14" title="0 = keep the printer\'s setting"');
+      h += '<p class="hint">Darkness -1 and speed 0 leave the printer as it is set.</p>';
+      h += sel('Print method', 'ribbon', [['', "Keep the printer's setting"], ['transfer', 'With a ribbon'], ['direct', 'Heat-sensitive labels']]);
+      h += sel('Media', 'media', [['gap', 'Labels with gaps'], ['mark', 'Black mark'], ['continuous', 'Continuous']]);
+      if (p.language !== 'zpl') h += inp('Gap mm', 'gap_mm', 'number', 'step="0.1" min="0"');
+      h += sel('After printing', 'mode', [['tear', 'Tear off'], ['peel', 'Peel off'], ['cut', 'Cut every label'], ['cut_end', 'Cut at the end of the job']]);
+    } else h += '<p class="hint">Darkness, speed, ribbon or heat-sensitive labels, the label sensor and the cutter stay as they are set on the SATO printer itself. LabelForge sends the size of the label and its picture.</p>';
     h += inp('Shift right mm', 'offset_x_mm', 'number', 'step="0.1"') + inp('Shift down mm', 'offset_y_mm', 'number', 'step="0.1"');
     h += inp('Black below', 'threshold', 'number', 'min="1" max="254" title="Grey level 0-255 that prints black"');
     h += '<p class="hint">For pictures and grey: a higher number prints more of it black (1 to 254).</p>';
     h += check('Upside down', 'upside_down') + check('Turn 90°', 'quarter_turn');
-    hint = 'NOT PROVEN on a real printer yet: EZPL, TSPL, cutter and peel modes, RFID. Print a test label first.';
+    hint = own ? 'NOT PROVEN on a real printer yet: EZPL, TSPL, cutter and peel modes, RFID. Print a test label first.'
+      : 'NOT PROVEN on a real SATO printer yet. Made from SATO\'s programming manual for the CL4NX and CL6NX. Print a test label first. See docs/PRINTERS.md.';
   }
   // What happens when it cannot print.
   const spare = state.printers.filter((x) => x.name !== oldName && x.name !== p.name).map((x) => [x.name, esc(x.name)]);
@@ -245,12 +250,12 @@ function prnFields() {
   h += '<p class="hint">Prints the job instead when this printer cannot be reached or is not ready. Choose one that takes the same labels.</p>';
   h += check('Jobs wait', 'hold');
   h += '<p class="hint">A job that cannot print waits and prints by itself when the printer works again, in the order it came. Without this it fails. Waiting jobs are in History.</p>';
-  if (p.language !== 'driver' && type !== 'remote' && p.connection === 'tcp') {
+  if (p.language !== 'driver' && p.language !== 'sbpl' && type !== 'remote' && p.connection === 'tcp') {
     h += check('Ask if ready', 'check_first');
     h += '<p class="hint">Asks the printer before each job. Out of labels or ribbon, an open lid or a pause then counts as cannot print. NOT PROVEN on a real printer yet.</p>';
   }
   $('#prnfields').innerHTML = `${h}<p class="hint">${hint}</p>`;
-  $('#prnstatus').disabled = p.language === 'driver' && type !== 'remote';
+  $('#prnstatus').disabled = (p.language === 'driver' || p.language === 'sbpl') && type !== 'remote';
   if ($('#prnfind')) $('#prnfind').onclick = act(async () => {
     shared = (await call('remote_printers', { printer: withOldKey() })).map((x) => x.name);
     if (!p.queue && shared.length === 1) p.queue = shared[0];
