@@ -44,7 +44,8 @@ fn csv_tickets(path: &Path) -> Result<Vec<Ticket>, String> {
     if out.is_empty() { Err("The file has no rows".into()) } else { Ok(out) }
 }
 
-fn print_file(offer: &Offer, path: &Path) -> Result<u64, String> {
+/// Labels printed or put in the queue, and whether any wait there.
+fn print_file(offer: &Offer, path: &Path) -> Result<(u64, bool), String> {
     let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
     let tickets = if json {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -52,11 +53,13 @@ fn print_file(offer: &Offer, path: &Path) -> Result<u64, String> {
     } else {
         csv_tickets(path)?
     };
-    let mut n = 0;
+    let (mut n, mut waiting) = (0, false);
     for t in &tickets {
-        n += print_ticket(offer, &Ticket { by: "Watched folder".into(), ..t.clone() }).map_err(|e| if n > 0 { format!("{e}\r\n{n} labels were printed before this.") } else { e })?.count;
+        let rec = print_ticket(offer, &Ticket { by: "Watched folder".into(), ..t.clone() }).map_err(|e| if n > 0 { format!("{e}\r\n{n} labels were printed before this.") } else { e })?;
+        n += rec.count;
+        waiting |= !rec.waiting.is_empty();
     }
-    Ok(n)
+    Ok((n, waiting))
 }
 
 /// Move into a sub-folder without replacing a file already there.
@@ -97,7 +100,7 @@ pub fn scan(dir: &Path, offer: &Offer, sizes: &mut HashMap<PathBuf, u64>) -> Vec
         let result = print_file(offer, &work);
         let kept = move_to(dir, if result.is_ok() { "done" } else { "failed" }, &work).unwrap_or(work);
         log.push(match result {
-            Ok(n) => Ok(format!("{name}: {n} label{} printed", if n == 1 { "" } else { "s" })),
+            Ok((n, waiting)) => Ok(format!("{name}: {}", labelforge_core::api::outcome(n, waiting))),
             Err(e) => {
                 let _ = std::fs::write(kept.with_extension(format!("{ext}.txt")), &e);
                 Err(format!("{name}: {e}"))

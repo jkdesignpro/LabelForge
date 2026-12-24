@@ -9,7 +9,7 @@ use crate::watch::Watcher;
 use crate::Connection;
 use labelforge_core::api;
 use labelforge_core::printer::Printer;
-use labelforge_core::{counters, driver, library, remote, status, vector, versions, DataSource, Label};
+use labelforge_core::{counters, driver, library, queue, remote, status, vector, versions, DataSource, Label};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -61,6 +61,8 @@ pub struct Settings {
     pub require_approval: bool,
     /// A version cannot be approved by the person who saved it.
     pub approve_other: bool,
+    /// Email when printing needs a person (see [`crate::alerts`]).
+    pub mail: crate::alerts::Mail,
 }
 
 /// What the app needs from the system it runs on.
@@ -93,6 +95,18 @@ struct Inner {
     settings_file: Mutex<()>,
     /// Who is logged in.
     session: Mutex<Option<User>>,
+    /// Emails sent lately, so the same one is not sent again at once.
+    told: crate::alerts::Told,
+    /// The thread that prints waiting jobs is running.
+    queue_worker: std::sync::atomic::AtomicBool,
+}
+
+/// How often waiting jobs are tried again.
+const QUEUE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Asked for by a program: nobody is looking at the screen when it fails.
+fn unattended(by: &str) -> bool {
+    ["Odoo", "Odoo rule", "Watched folder", "Another program"].contains(&by)
 }
 
 #[derive(Clone)]
@@ -110,6 +124,10 @@ fn out(v: impl Serialize) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
+fn plural(n: u64) -> String {
+    format!("{n} label{}", if n == 1 { "" } else { "s" })
+}
+
 /// The folder set by the user, or `name` in the app's data folder.
 fn folder(set: &str, data: &Path, name: &str) -> PathBuf {
     if set.trim().is_empty() { data.join(name) } else { PathBuf::from(set.trim()) }
@@ -117,7 +135,15 @@ fn folder(set: &str, data: &Path, name: &str) -> PathBuf {
 
 impl App {
     pub fn new(host: impl Host) -> App {
-        App(Arc::new(Inner { host: Box::new(host), services: Default::default(), log: Default::default(), settings_file: Default::default(), session: Default::default() }))
+        App(Arc::new(Inner {
+            host: Box::new(host),
+            services: Default::default(),
+            log: Default::default(),
+            settings_file: Default::default(),
+            session: Default::default(),
+            told: Default::default(),
+            queue_worker: Default::default(),
+        }))
     }
 
     fn settings_path(&self) -> Result<PathBuf, String> {
@@ -160,6 +186,93 @@ impl App {
         self.dir(&self.settings().library_dir, "library")
     }
 
+    /// Where waiting jobs are kept: always on this computer, which prints them.
+    fn queue_dir(&self) -> PathBuf {
+        self.0.host.data_dir().map(|d| d.join("queue")).unwrap_or_default()
+    }
+
+    /// Backup printers and the queue, for every way of printing.
+    fn route(&self) -> queue::Route {
+        // The route lives in long-running services: it must not keep the app alive.
+        let (a, b) = (Arc::downgrade(&self.0), Arc::downgrade(&self.0));
+        queue::Route {
+            history: self.history_dir().unwrap_or_default(),
+            queue: self.queue_dir(),
+            find: Arc::new(move |name| {
+                let app = App(a.upgrade()?);
+                app.settings().printers.into_iter().find(|p| p.name.eq_ignore_ascii_case(name.trim())).map(|p| app.with_key(p))
+            }),
+            notice: Arc::new(move |n| {
+                if let Some(i) = b.upgrade() {
+                    App(i).notice(n);
+                }
+            }),
+        }
+    }
+
+    /// Something happened to a print that a person should know about.
+    fn notice(&self, n: &queue::Notice) {
+        let what = format!("{}{}", if n.label.is_empty() { "A label".to_string() } else { format!("'{}'", n.label) }, if n.printer.is_empty() { String::new() } else { format!(" for {}", n.printer) });
+        let mail = self.settings().mail;
+        match n.kind {
+            "waiting" => self.log(Err(format!("{what}: {} waiting for the printer. {}", plural(n.count), n.text))),
+            "late" => self.log(Ok(format!("{what}: {} printed. {}", plural(n.count), n.text))),
+            "backup" => {
+                self.log(Ok(format!("{what}: {}", n.text)));
+                if mail.backup {
+                    self.mail(&format!("backup {}", n.printer), &format!("{} could not print, its backup printer did", n.printer), &format!("{what}: {} printed.\n{}", plural(n.count), n.text));
+                }
+            }
+            // A person at the screen has seen the message already.
+            _ if unattended(&n.by) => {
+                if mail.failed {
+                    self.mail(&format!("failed {}", n.printer), &format!("A print for {} failed", if n.printer.is_empty() { "a printer" } else { &n.printer }), &format!("{what}, asked for by {}, was not printed.\n{}", n.by, n.text));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Send an alert, unless the same one went out in the last ten minutes.
+    fn mail(&self, what: &str, subject: &str, body: &str) {
+        let mail = self.settings().mail;
+        if !mail.on || !self.0.told.first_time(what, std::time::Duration::from_secs(600)) {
+            return;
+        }
+        let password = self.0.host.secret("mail").unwrap_or_default();
+        let station = odoo_jobs::computer_name();
+        let (subject, body, weak) = (format!("LabelForge on {station}: {subject}"), format!("{body}\n\nSent by LabelForge on {station}."), Arc::downgrade(&self.0));
+        std::thread::spawn(move || {
+            if let (Err(e), Some(i)) = (crate::alerts::send(&mail, &password, &subject, &body), weak.upgrade()) {
+                App(i).log(Err(format!("The email alert could not be sent. {e}")));
+            }
+        });
+    }
+
+    /// Try the waiting jobs, and tell about those that have waited too long.
+    fn work_queue(&self) {
+        let dir = self.queue_dir();
+        if queue::list(&dir).iter().any(|w| !w.failed) {
+            queue::retry(&self.route(), None);
+        }
+        let mail = self.settings().mail;
+        if !mail.on || mail.waiting_minutes == 0 {
+            return;
+        }
+        let now = chrono::Local::now().naive_local();
+        let long: Vec<queue::Waiting> = queue::list(&dir)
+            .into_iter()
+            .filter(|w| !w.told && chrono::NaiveDateTime::parse_from_str(&w.time, "%Y-%m-%d %H:%M:%S").is_ok_and(|t| (now - t).num_minutes() >= mail.waiting_minutes as i64))
+            .collect();
+        if long.is_empty() {
+            return;
+        }
+        let lines: Vec<String> = long.iter().map(|w| format!("{}: {} for {}, since {}. {}", if w.label.is_empty() { "A label" } else { &w.label }, plural(w.count), w.printer, w.time, w.reason)).collect();
+        // The rate limit is per alert, and these jobs are new ones each time.
+        self.mail(&format!("long {}", long[0].id), &format!("{} waiting for a printer", if long.len() == 1 { "1 print job is".to_string() } else { format!("{} print jobs are", long.len()) }), &format!("Waiting for more than {} minutes:\n{}", mail.waiting_minutes, lines.join("\n")));
+        queue::told(&dir, &long.iter().map(|w| w.id.clone()).collect::<Vec<_>>());
+    }
+
     fn offer(&self) -> remote::Offer {
         let s = self.settings();
         let data = self.0.host.data_dir().unwrap_or_default();
@@ -170,11 +283,25 @@ impl App {
             counter_dir: folder(&s.counter_dir, &data, "counters"),
             labels_dir: (!s.labels_dir.trim().is_empty()).then(|| PathBuf::from(s.labels_dir.trim())),
             approval: s.require_approval,
+            route: Some(self.route()),
         }
     }
 
     /// Start or stop sharing and folder watching to match the settings.
     pub fn apply_services(&self) {
+        if !self.0.queue_worker.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let weak = Arc::downgrade(&self.0);
+            std::thread::spawn(move || {
+                let mut last = std::time::Instant::now();
+                // Ends with the app. Short naps, so that it ends soon after.
+                while let Some(i) = { std::thread::sleep(std::time::Duration::from_millis(500)); weak.upgrade() } {
+                    if last.elapsed() >= QUEUE_EVERY {
+                        App(i).work_queue();
+                        last = std::time::Instant::now();
+                    }
+                }
+            });
+        }
         let s = self.settings();
         let mut v = self.0.services.lock().unwrap_or_else(|e| e.into_inner());
         let port = if s.share_port == 0 { remote::PORT } else { s.share_port };
@@ -469,6 +596,7 @@ impl App {
                 v["defaults"] = json!({
                     "counter_dir": folder("", &data, "counters"), "history_dir": folder("", &data, "history"),
                     "library_dir": folder("", &data, "library"), "share_port": remote::PORT, "station": odoo_jobs::computer_name(),
+                    "mail_password": host.secret("mail").is_some_and(|k| !k.is_empty()),
                 });
                 Ok(v)
             }
@@ -554,7 +682,47 @@ impl App {
                 let mut r: api::DirectRequest = get(a, "req")?;
                 r.printer = self.with_key(r.printer);
                 r.run.by = self.user_name();
-                out(api::print_and_log(&self.history_dir()?, &r, text(a, "file"), text(a, "reprint_of"))?)
+                out(queue::print(&self.route(), &r, text(a, "file"), text(a, "reprint_of"))?)
+            }
+            // Jobs that wait for their printer
+            "queue_list" => out(queue::list(&self.queue_dir())),
+            "queue_retry" => {
+                let id = text(a, "id");
+                if !id.is_empty() {
+                    queue::redirect(&self.queue_dir(), id, "")?;
+                }
+                let done = queue::retry(&self.route(), (!id.is_empty()).then_some(id));
+                // Say why the one that was asked for did not print.
+                if let Some((_, Err(e))) = done.iter().find(|(w, _)| w.id == id) {
+                    return Err(e.clone());
+                }
+                out(queue::list(&self.queue_dir()))
+            }
+            "queue_move" => {
+                let to = text(a, "printer");
+                if !self.settings().printers.iter().any(|p| p.name == to) {
+                    return Err(format!("There is no printer called '{to}'"));
+                }
+                queue::redirect(&self.queue_dir(), text(a, "id"), to)?;
+                queue::retry(&self.route(), Some(text(a, "id")));
+                out(queue::list(&self.queue_dir()))
+            }
+            "queue_remove" => {
+                queue::remove(&self.queue_dir(), text(a, "id"))?;
+                out(queue::list(&self.queue_dir()))
+            }
+            // Email alerts
+            "mail_password" => {
+                host.set_secret("mail", text(a, "password"))?;
+                Ok(Value::Null)
+            }
+            "test_mail" => {
+                let mail: crate::alerts::Mail = get(a, "mail")?;
+                let given = text(a, "password");
+                let password = if given.is_empty() { host.secret("mail").unwrap_or_default() } else { given.to_string() };
+                let station = odoo_jobs::computer_name();
+                crate::alerts::send(&mail, &password, &format!("LabelForge on {station}: test"), &format!("Email alerts from LabelForge on {station} work."))?;
+                Ok(format!("Sent to {}", mail.to.trim()).into())
             }
             "log_print" => {
                 let mut run: api::RunRequest = get(a, "run")?;
@@ -631,10 +799,10 @@ fn right(cmd: &str) -> Right {
     match cmd {
         // What the window needs before anyone is logged in.
         "session" | "login" | "logout" | "version" | "symbologies" | "fonts" | "sms_r1" | "example_label" | "render" => Right::None,
-        "write_label" | "save_template" | "add_symbol" | "note_version" => Right::Design,
+        "write_label" | "save_template" | "add_symbol" | "note_version" | "queue_move" | "queue_remove" => Right::Design,
         "approve_version" => Right::Approve,
         "save_settings" | "save_connection" | "delete_connection" | "test_connection" | "save_printer" | "delete_printer" | "test_printer" | "driver_settings" | "new_share_key"
-        | "set_counter" | "odoo_rule_check" | "list_users" | "save_user" | "delete_user" => Right::Admin,
+        | "set_counter" | "odoo_rule_check" | "list_users" | "save_user" | "delete_user" | "mail_password" | "test_mail" => Right::Admin,
         _ => Right::Print,
     }
 }
@@ -691,6 +859,76 @@ mod tests {
             if value.is_empty() { m.remove(name); } else { m.insert(name.into(), value.into()); }
             Ok(())
         }
+    }
+
+    #[test]
+    fn jobs_wait_for_their_printer_and_alerts_go_out() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("lf-app-queue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = App::new(Test(dir.clone(), Default::default()));
+        let run = |cmd: &str, args: Value| app.run(cmd, args);
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let spare = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let main = json!({ "name": "Main", "host": "127.0.0.1", "port": dead, "hold": true });
+        run("save_printer", json!({ "printer": main, "old_name": "" })).unwrap();
+        run("save_printer", json!({ "printer": { "name": "Spare", "host": "127.0.0.1", "port": spare.local_addr().unwrap().port() }, "old_name": "" })).unwrap();
+        let req = json!({ "run": { "label": Label { name: "Tag".into(), ..Default::default() }, "quantity": 2 }, "printer": main });
+
+        // The printer is off: the job waits, and is not in the history.
+        let rec = run("print_direct", json!({ "req": req, "file": "tag.lfl" })).unwrap();
+        assert!(rec["waiting"].as_str().unwrap().starts_with("Cannot reach printer"), "{rec}");
+        let list = run("queue_list", json!({})).unwrap();
+        assert_eq!((list.as_array().unwrap().len(), &list[0]["label"], &list[0]["count"], &list[0]["printer"]), (1, &json!("Tag"), &json!(2), &json!("Main")));
+        assert_eq!(run("print_history", json!({})).unwrap(), json!([]));
+        let id = list[0]["id"].as_str().unwrap().to_string();
+        // Trying again while it is still off changes nothing.
+        assert_eq!(run("queue_retry", json!({ "id": id })).unwrap()[0]["tries"], 1);
+        assert_eq!(app.0.log.lock().unwrap()[0]["text"].as_str().unwrap().split(". ").next(), Some("'Tag' for Main: 2 labels waiting for the printer"));
+
+        // An email after it has waited too long, once.
+        let (port, got) = crate::alerts::tests::server();
+        run("save_settings", json!({ "settings": { "mail": { "on": true, "host": "127.0.0.1", "port": port, "security": "none", "from": "labels@shop.example", "to": "dan@shop.example", "waiting_minutes": 5 } } })).unwrap();
+        app.work_queue();
+        let info = dir.join("data/queue").join(format!("{id}.json"));
+        std::fs::write(&info, std::fs::read_to_string(&info).unwrap().replace(&chrono::Local::now().format("%Y-").to_string(), "2020-")).unwrap();
+        app.work_queue();
+        let said = got.join().unwrap();
+        assert!(said.contains("1 print job is waiting for a printer") && said.contains("Tag: 2 labels for Main, since 2020-") && said.contains("Waiting for more than 5 minutes"), "{said}");
+        assert_eq!(run("queue_list", json!({})).unwrap()[0]["told"], true);
+        app.work_queue();
+
+        // Someone sends it to another printer.
+        assert!(run("queue_move", json!({ "id": id, "printer": "Nowhere" })).is_err());
+        let printed = std::thread::spawn(move || { let mut v = String::new(); spare.accept().unwrap().0.read_to_string(&mut v).unwrap(); v });
+        assert_eq!(run("queue_move", json!({ "id": id, "printer": "Spare" })).unwrap(), json!([]));
+        assert!(printed.join().unwrap().contains("^PQ2"), "two labels came out");
+        let hist = run("print_history", json!({})).unwrap();
+        assert_eq!((&hist[0]["printer"], &hist[0]["count"], &hist[0]["file"]), (&json!("Spare"), &json!(2), &json!("tag.lfl")));
+        assert!(hist[0]["note"].as_str().unwrap().starts_with("Waited for the printer since 2020-"));
+        assert!(run("queue_remove", json!({ "id": id })).is_err());
+
+        // A print that nobody watches fails: an email, when that is asked for.
+        let (port, got) = crate::alerts::tests::server();
+        let mail = json!({ "on": true, "host": "127.0.0.1", "port": port, "security": "none", "from": "labels@shop.example", "to": "dan@shop.example", "failed": true });
+        run("save_settings", json!({ "settings": { "mail": mail } })).unwrap();
+        let notice = |by: &str| app.notice(&queue::Notice { kind: "failed", printer: "Main".into(), label: "Tag".into(), count: 0, by: by.into(), text: "Cannot reach printer".into() });
+        notice("Dan"); // at the screen: no email
+        notice("Odoo");
+        notice("Odoo"); // the same again: not twice
+        let said = got.join().unwrap();
+        assert!(said.contains("A print for Main failed") && said.contains("'Tag' for Main, asked for by Odoo, was not printed."), "{said}");
+        assert_eq!(said.matches("Subject:").count(), 1);
+
+        // The password is in the keychain, and the test email says what is wrong.
+        run("mail_password", json!({ "password": "s3cret" })).unwrap();
+        assert_eq!(app.0.host.secret("mail").as_deref(), Some("s3cret"));
+        assert!(!std::fs::read_to_string(dir.join("config/settings.json")).unwrap().contains("s3cret"));
+        let (port, got) = crate::alerts::tests::server();
+        assert_eq!(run("test_mail", json!({ "mail": { "host": "127.0.0.1", "port": port, "security": "none", "from": "labels@shop.example", "to": "dan@shop.example" } })).unwrap(), "Sent to dan@shop.example");
+        assert!(got.join().unwrap().contains("Email alerts from LabelForge on "));
+        assert!(run("test_mail", json!({ "mail": { "host": "127.0.0.1", "port": dead, "security": "none", "from": "a@b.example", "to": "c@d.example" } })).unwrap_err().starts_with("Mail server 127.0.0.1: "));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

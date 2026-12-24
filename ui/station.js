@@ -5,7 +5,7 @@
 import { $, $$, call, esc, remember, state, status, why } from './core.js';
 import { recordCopies } from './data.js';
 import { openSettings } from './library.js';
-import { printerOptions, promptFields, promptValues, reserve, send } from './printing.js';
+import { printerOptions, promptFields, promptValues, reserve, send, waited } from './printing.js';
 import { can, logOut, session } from './users.js';
 
 let labels = [];
@@ -147,7 +147,7 @@ async function print() {
     if (job.data && !r.records[0].copies) throw new Error('The quantity for this record is 0');
     say('Printing…');
     const msg = await send(await reserve(r), name, job.path);
-    say(msg, 'ok');
+    say(msg, waited ? 'wait' : 'ok');
     status(msg);
     if (job.data) { job.row = null; $('#stscan').value = ''; $('#stfound').innerHTML = ''; }
     for (const v of job.label.variables) {

@@ -324,6 +324,155 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal((await api('peek_counters', { label: await st('s.label') })).serial, 6, 'a reprint takes no new numbers');
   });
 
+  await test('queue, backup printer and email alerts', async () => {
+    // A pretend mail server that keeps what it is sent.
+    const mails = [];
+    const smtp = net.createServer((s) => {
+      let data = false, buf = '', mail = '';
+      s.write('220 test ESMTP\r\n');
+      s.on('data', (d) => {
+        buf += d.toString();
+        for (let i; (i = buf.indexOf('\r\n')) >= 0;) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          if (data) { if (line === '.') { data = false; mails.push(mail); mail = ''; s.write('250 OK\r\n'); } else mail += line + '\n'; }
+          else if (/^EHLO/i.test(line)) s.write('250-test\r\n250 8BITMIME\r\n');
+          else if (/^DATA/i.test(line)) { data = true; s.write('354 go on\r\n'); }
+          else if (/^QUIT/i.test(line)) { s.write('221 bye\r\n'); s.end(); }
+          else s.write('250 OK\r\n');
+        }
+      });
+    }).listen(0, '127.0.0.1');
+    // A printer that is switched off: a port nothing listens on.
+    const off = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
+
+    // Email alerts in the settings, with a test email.
+    await p.click('[data-act=settings]');
+    await p.fill('[data-mail=host]', '127.0.0.1');
+    await p.selectOption('[data-mail=security]', 'none');
+    assert.equal(await p.getAttribute('[data-mail=port]', 'placeholder'), '25');
+    await p.fill('[data-mail=port]', String(smtp.address().port));
+    await p.fill('[data-mail=from]', 'labels@shop.example');
+    await p.fill('[data-mail=to]', 'dan@shop.example, eve@shop.example');
+    await p.press('[data-mail=to]', 'Tab');
+    await p.click('#mailtest');
+    await p.waitForSelector('#mailmsg.ok:has-text("Sent to dan@shop.example")');
+    assert.match(mails[0], /Subject: LabelForge on .*: test/);
+    assert.match(mails[0], /To: dan@shop.example, eve@shop.example/);
+    await p.check('[data-mail=on]');
+    await p.click('#setsave');
+    await p.waitForSelector('#seterr:has-text("choose at least one thing")');
+    await p.check('[data-mail=backup]');
+    await p.fill('#mailpass', 's3cret-word');
+    await p.locator('#setmail').scrollIntoViewIfNeeded();
+    await shot('email');
+    await p.click('#setsave');
+    await p.waitForSelector('#seterr:has-text("Saved")');
+    assert.equal((await api('get_settings')).defaults.mail_password, true);
+    assert(!fs.readFileSync(path.join(tmp, 'app/config/settings.json'), 'utf8').includes('s3cret-word'), 'the password is not in the settings file');
+    await p.click('#setdlg menu button[value=cancel]');
+
+    // Two printers: one that is off and keeps its jobs waiting, and a spare.
+    await p.click('[data-act=printers]');
+    for (const [name, to, hold] of [['Spare', printer.address().port, false], ['Line 2', off, true]]) {
+      await p.selectOption('#prnpick', '');
+      await p.fill('[data-p2=name]', name);
+      await p.fill('[data-p2=host]', '127.0.0.1');
+      await p.fill('[data-p2=port]', String(to));
+      if (hold) await p.check('[data-p2=hold]');
+      await p.click('#prnsave');
+      await p.waitForSelector('#prnerr:has-text("Saved")');
+    }
+    await p.locator('[data-p2=hold]').scrollIntoViewIfNeeded();
+    await shot('printer-cannot-print');
+    await p.click('#prndlg menu button[value=cancel]');
+
+    // The printer is off: the job waits, and the History button counts it.
+    await template('Asset tag');
+    const print = async (printerName, n, say) => {
+      await p.click('[data-act=print]');
+      await p.selectOption('#pprinter', printerName);
+      await p.fill('#pqty', String(n));
+      await p.click('#pgo');
+      await p.waitForSelector(`#status:has-text("${say}")`, { timeout: 15000 });
+    };
+    await print('Line 2', 2, 'Not printed yet: 2 labels waiting for Line 2. Cannot reach printer');
+    await p.waitForSelector('#queuecount:has-text("1")');
+    assert.deepEqual(await api('print_history').then((h) => h.filter((x) => x.printer === 'Line 2')), []);
+    await p.click('[data-act=history]');
+    assert.equal(await p.locator('#queuelist tbody tr').count(), 1);
+    assert.match(await p.textContent('#queuelist tbody tr'), /Asset tag.*Line 2.*2.*Cannot reach printer/s);
+    await shot('queue');
+    await p.click('[data-qnow]');
+    await p.waitForSelector('#histerr:has-text("Still waiting. Cannot reach printer")');
+    // Someone sends it to the spare printer.
+    printed = '';
+    const before = await p.locator('#histlist tbody tr').count();
+    await p.selectOption('[data-qmove]', 'Spare');
+    await p.waitForSelector('#queuelist tbody tr', { state: 'detached' });
+    await wait(300);
+    assert.equal(printed.match(/\^XA/g).length, 2);
+    assert(await p.isHidden('#queuecount'));
+    assert.equal(await p.locator('#histlist tbody tr').count(), before + 1);
+    assert.match(await p.getAttribute('#histlist tbody tr:first-child td:nth-child(3)', 'title'), /^Waited for the printer since /);
+    await p.click('#histdlg menu button[value=cancel]');
+
+    // With a backup printer the job prints there, and an email says so.
+    await p.click('[data-act=printers]');
+    await p.selectOption('#prnpick', 'Line 2');
+    await p.selectOption('[data-p2=backup]', 'Spare');
+    await p.click('#prnsave');
+    await p.waitForSelector('#prnerr:has-text("Saved")');
+    await p.click('#prndlg menu button[value=cancel]');
+    printed = '';
+    await print('Line 2', 1, 'Printed 1 label on Spare. Line 2 could not print, so Spare did');
+    assert.equal(printed.match(/\^XA/g).length, 1);
+    for (let i = 0; i < 30 && mails.length < 2; i++) await wait(100);
+    assert.match(mails[1], /Subject: LabelForge on .*: Line 2 could not print, its backup printer did/);
+    assert.match(mails[1], /'Asset tag' for Line 2: 1 label printed/);
+
+    // Without the backup it waits again; it can be removed,
+    await p.click('[data-act=printers]');
+    await p.selectOption('#prnpick', 'Line 2');
+    await p.selectOption('[data-p2=backup]', '');
+    await p.click('#prnsave');
+    await p.waitForSelector('#prnerr:has-text("Saved")');
+    await p.click('#prndlg menu button[value=cancel]');
+    await print('Line 2', 4, 'Not printed yet: 4 labels waiting for Line 2');
+    await p.click('[data-act=history]');
+    await p.click('[data-qdel]');
+    await p.waitForSelector('#queuelist tbody tr', { state: 'detached' });
+    await p.click('#histdlg menu button[value=cancel]');
+    assert.deepEqual(await api('queue_list'), []);
+    // or it prints by itself, in order, when the printer is back on.
+    await print('Line 2', 3, 'Not printed yet: 3 labels waiting for Line 2');
+    await print('Line 2', 1, 'Not printed yet: 1 label waiting for Line 2. Other jobs for this printer are waiting');
+    await p.waitForSelector('#queuecount:has-text("2")');
+    let late = '';
+    const back = net.createServer((s) => s.on('data', (d) => { late += d.toString('latin1'); })).listen(off, '127.0.0.1');
+    assert.deepEqual(await api('queue_retry'), []);
+    await wait(300);
+    assert.equal(late.match(/\^XA/g).length, 4);
+    const h = await api('print_history');
+    assert.deepEqual([h[0].printer, h[0].count, h[1].count], ['Line 2', 1, 3]);
+    assert.match(h[0].note, /^Waited for the printer since /);
+
+    // Tidy up for the tests that follow.
+    await p.click('[data-act=printers]');
+    for (const name of ['Line 2', 'Spare']) {
+      await p.selectOption('#prnpick', name);
+      await p.click('#prndel');
+      await p.waitForFunction((n) => ![...document.querySelector('#prnpick').options].some((o) => o.value === n), name);
+    }
+    await p.click('#prndlg menu button[value=cancel]');
+    const { defaults, printers, connections, ...settings } = await api('get_settings');
+    settings.mail.on = false;
+    await api('save_settings', { settings });
+    back.close();
+    smtp.close();
+    refused();
+  });
+
   await test('system dialog prints with cut lines and is logged', async () => {
     await template('First aid sign');
     await p.evaluate(() => { window.print = () => { window.printedPages = document.querySelector('#printroot').innerHTML; }; });

@@ -1,6 +1,6 @@
 [package]
 name = "labelforge-data"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 description = "LabelForge data sources: CSV, Excel/ODS, SQLite, PostgreSQL, MySQL, SQL Server, ODBC and Odoo"
@@ -22,6 +22,7 @@ ureq = { version = "3", features = ["json"] }
 pbkdf2 = "0.12"
 sha2 = "0.10"
 getrandom = "0.3"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls-tls", "rustls-native-certs"] }
 
 [target.'cfg(windows)'.dependencies]
 odbc-api = "13"
@@ -33,3 +34,8 @@ odbc-api = { version = "13", optional = true }
 
 [features]
 odbc-unix = ["dep:odbc-api"]
+
+[dev-dependencies]
+# A mail server with TLS for the tests.
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

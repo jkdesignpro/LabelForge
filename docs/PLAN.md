@@ -100,7 +100,7 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Native EZPL, any installed printer with one click, printer status, print part of a run, reprint with the same numbers (0.3).
 - ✅ Print station for operators, shared printers, printing over HTTP and from a watched folder (0.4).
 - ✅ Users with passwords and roles; the print history says who printed which version (0.7).
-- 🔜 Print queue view.
+- ✅ Print queue: jobs wait for their printer, backup printer, email alerts (0.9).
 - ✅ Batches with header and end labels, cut after each batch (0.8).
 - 💭 Store artwork in the printer, custom forms.
 
@@ -116,8 +116,9 @@ Status: ✅ done, 🔜 planned, 💭 later.
 | 0.6 ✅ | Printing by itself from any Odoo without the app; right-click menu, changing several objects at once, font list, undo by the word; fixes from a bug hunt. |
 | 0.7 ✅ | Users and passwords, label versions and approval; tables, bullet lists and PDF pictures. |
 | 0.8 ✅ | Batches with header and end labels, labels with two sides. |
-| 0.9 | Print queue, backup printer, email alerts; fixes from the first Godex and SMS-R1 prints. |
-| Later | Scales and own forms; printing from a phone or browser; SATO and Honeywell languages. |
+| 0.9 ✅ | Print queue, backup printer, email alerts. |
+| 0.10 | Scales and own forms; fixes from the first Godex and SMS-R1 prints. |
+| Later | printing from a phone or browser; SATO and Honeywell languages. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 
 Every change goes in [CHANGELOG.md](../CHANGELOG.md) and ships with a version number.

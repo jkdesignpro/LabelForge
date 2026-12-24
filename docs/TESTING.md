@@ -31,6 +31,13 @@ and the options given to CUPS for both sides. Asking a Windows driver for both
 sides is tried only with "Microsoft Print to PDF", which prints one side: it
 shows that the request does no harm, not that a printer turns the page.
 
+0.9 adds: a printer that is off with a backup printer, jobs that wait and
+print in order when the printer is back, moving and removing waiting jobs, a
+shared printer that keeps the job on its own computer, and the emails,
+against a stand-in mail server in the test: not encrypted, with STARTTLS and
+with TLS, with a log-in, and refusing a certificate that is not trusted. Not tried: a real printer that
+says it is out of labels, and a real mail server.
+
 ### The Windows parts on Linux
 
 With `mingw-w64` and `wine` the Windows printing code runs without Windows

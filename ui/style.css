@@ -192,6 +192,16 @@ dialog.wide { width: min(860px, 94vw); }
 .searchrow select { font: inherit; max-width: 190px; border: 1px solid var(--line); border-radius: 2px; background: #fff; }
 #histfind { width: 100%; }
 #histlist { max-height: 60vh; }
+.badge[hidden] { display: none; }
+.badge { display: inline-block; min-width: 16px; margin-left: 5px; padding: 0 4px; border-radius: 8px; background: #d08a00; color: #fff; font-size: 11px; line-height: 16px; text-align: center; }
+#queuelist h3 { margin: 4px 0 0; }
+#queuelist .datapreview { max-height: 30vh; border-color: #d08a00; }
+#queuelist tbody tr { cursor: default; }
+#queuelist td.why { max-width: 330px; white-space: normal; }
+#queuelist tr.stuck td.why { color: var(--err); }
+#queuelist td:last-child { display: flex; gap: 4px; max-width: none; overflow: visible; }
+#queuelist select.small { width: auto; padding: 1px 4px; font-size: 12px; }
+#histlist .note { color: #d08a00; font-weight: bold; }
 #pfrom, #pto { flex: 1; }
 .btnrow { margin: 4px 0 4px 98px; display: flex; gap: 8px; align-items: center; }
 .startcols { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 16px; }
@@ -249,6 +259,7 @@ button.huge:disabled { background: #b9b5ac; border-color: #b9b5ac; cursor: defau
 #stmsg { padding: 12px 22px; font-size: 21px; min-height: 54px; background: #d9d6cf; }
 #stmsg.ok { background: #1e6b2f; color: #fff; }
 #stmsg.err { background: var(--err); color: #fff; }
+#stmsg.wait { background: #d08a00; color: #fff; }
 .big { font-size: 24px; color: var(--muted); }
 
 /* Parts of a label: front, back, header and end label. */

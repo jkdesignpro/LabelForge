@@ -5,6 +5,7 @@
 //! PostgreSQL, MySQL/MariaDB, Microsoft SQL Server, ODBC (Windows; covers
 //! Access and any installed ODBC driver) and Odoo (JSON-RPC with API key).
 
+pub mod alerts;
 pub mod app;
 pub mod odoo;
 pub mod odoo_jobs;

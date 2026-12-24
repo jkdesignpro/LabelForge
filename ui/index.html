@@ -27,7 +27,7 @@
     <button data-act="back">To back</button>
     <span class="grow"></span>
     <button data-act="station" title="Big, simple screen for the people who print">Print station</button>
-    <button data-act="history" title="Print history and reprints">History</button>
+    <button data-act="history" title="Print history, reprints and jobs that wait for a printer">History<span id="queuecount" class="badge" hidden></span></button>
     <button data-act="printers" data-need="admin" title="Set up label printers">Printers…</button>
     <button data-act="settings" data-need="admin" title="Folders, users, sharing, counters">Settings…</button>
     <button id="userbtn" hidden></button>
@@ -260,6 +260,7 @@
     <h3>Users</h3><div id="setusers"></div>
     <h3>Label versions</h3><div id="setversions"></div>
     <h3>Sharing and automation</h3><div id="setshare"></div>
+    <h3>Email alerts</h3><div id="setmail"></div>
     <h3>Odoo</h3><div id="setodoo"></div><div id="setrules"></div><div id="watchlog" class="datapreview"></div>
     <h3>Counters</h3><div id="setcounters"></div>
     <p id="setabout" class="hint"></p>
@@ -354,6 +355,7 @@
 <dialog id="histdlg" class="wide">
   <form method="dialog">
     <h2>Print history</h2>
+    <div id="queuelist"></div>
     <input id="histfind" type="search" placeholder="Search label, printer, serial number…" autocomplete="off">
     <p id="histerr" class="err"></p>
     <div id="histlist" class="datapreview"></div>

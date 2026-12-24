@@ -68,6 +68,14 @@ pub struct Printer {
     /// keeps it in the system keychain, not in its settings file.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub key: String,
+    /// Name of the printer that prints instead when this one cannot.
+    pub backup: String,
+    /// Keep a job that cannot print, and print it when the printer is back
+    /// (see [`crate::queue`]).
+    pub hold: bool,
+    /// Ask the printer whether it is ready before each job (network printers
+    /// that can say so, see [`crate::status`]).
+    pub check_first: bool,
 }
 
 impl Default for Printer {
@@ -94,6 +102,9 @@ impl Default for Printer {
             ribbon: String::new(),
             driver_settings: String::new(),
             key: String::new(),
+            backup: String::new(),
+            hold: false,
+            check_first: false,
         }
     }
 }

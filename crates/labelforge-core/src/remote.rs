@@ -35,6 +35,15 @@ pub struct Offer {
     pub labels_dir: Option<PathBuf>,
     /// Print only approved versions of the labels (see [`crate::versions`]).
     pub approval: bool,
+    /// Backup printers and the queue for jobs that cannot print now (see
+    /// [`crate::queue`]). `None` = print or fail.
+    pub route: Option<crate::queue::Route>,
+}
+
+impl Offer {
+    fn route(&self) -> crate::queue::Route {
+        self.route.clone().unwrap_or_else(|| crate::queue::Route::plain(&self.history_dir))
+    }
 }
 
 /// A request to print a label file by name.
@@ -115,7 +124,7 @@ pub fn print_tracked(offer: &Offer, t: &Ticket, track: &str) -> Result<(PrintRec
     }
     run.counters = api::reserve_counters(&offer.counter_dir, &run.label, total as u32)?;
     let numbers = if track.is_empty() { Vec::new() } else { api::run_numbers(&run, track)? };
-    let rec = api::print_and_log(&offer.history_dir, &DirectRequest { run, printer }, &item.path, "")?;
+    let rec = crate::queue::print(&offer.route(), &DirectRequest { run, printer }, &item.path, "")?;
     Ok((rec, numbers))
 }
 
@@ -232,7 +241,7 @@ fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Value
                 return Err(failed("Labels with picture files cannot be printed on a shared printer yet".into()));
             }
             let _one = PRINTING.lock().unwrap_or_else(|e| e.into_inner());
-            out(api::print_and_log(&offer.history_dir, &DirectRequest { run: j.run, printer }, "", "").map_err(failed)?)
+            out(crate::queue::print(&offer.route(), &DirectRequest { run: j.run, printer }, "", "").map_err(failed)?)
         }
         _ => Err(("404 Not Found", "Unknown request".into())),
     }
@@ -325,7 +334,7 @@ mod tests {
         let key = new_key().unwrap();
         assert_eq!((key.len(), key == new_key().unwrap()), (23, false));
         let hop = Printer { name: "Elsewhere".into(), connection: "remote".into(), ..Default::default() };
-        let offer = Offer { key: key.clone(), printers: vec![raw, hop], history_dir: dir.join("there"), counter_dir: dir.join("counters"), labels_dir: Some(dir.join("labels")), approval: false };
+        let offer = Offer { key: key.clone(), printers: vec![raw, hop], history_dir: dir.join("there"), counter_dir: dir.join("counters"), labels_dir: Some(dir.join("labels")), ..Default::default() };
         let server = serve("127.0.0.1:0", move || offer.clone()).unwrap();
 
         let far = Printer { name: "Godex (shop)".into(), connection: "remote".into(), host: "127.0.0.1".into(), port: server.port, queue: "Godex".into(), key, ..Default::default() };

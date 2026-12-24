@@ -5,6 +5,7 @@ import { $, $$, TAURI, ask, call, esc, exportText, remember, state, status, why 
 import { runRecords } from './data.js';
 import { renderCanvas } from './canvas.js';
 import { printedVersion } from './versions.js';
+import { refreshQueue } from './queue.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const runTotal = (run) => (run.records?.length ? run.records.reduce((n, r) => n + r.copies, 0) : run.quantity);
@@ -34,16 +35,25 @@ export async function reserve(run) {
   if (!run.label.variables.some((v) => v.source === 'global')) return run;
   return { ...run, counters: await call('reserve_counters', { label: run.label, quantity: runTotal(run) }) };
 }
+/** Whether the last run that was sent waits in the queue for its printer. */
+export let waited = false;
 /** Print a run on a saved printer, or with '' through the system dialog. */
 export async function send(run, printerName, file = '', reprintOf = '') {
   rememberAnswers(run);
+  waited = false;
   const total = run.only ? run.only[1] - run.only[0] + 1 : runTotal(run);
   if (printerName) {
     const printer = state.printers.find((p) => p.name === printerName);
     if (!printer) throw new Error(`The printer '${printerName}' is no longer set up`);
     status(`Sending ${plural(total, 'label')} to ${printerName}…`);
     const rec = await call('print_direct', { req: { run, printer }, file, reprint_of: reprintOf });
-    return `Printed ${plural(rec.count, 'label')} on ${printerName}`;
+    waited = !!rec.waiting;
+    if (waited) {
+      refreshQueue();
+      return `Not printed yet: ${plural(rec.count, 'label')} waiting for ${printerName}. ${rec.waiting}. ${printer.connection === 'remote' ? 'They wait on the computer that shares the printer and print when it works again.' : 'They print by themselves when it works again (see History).'}`;
+    }
+    // Its backup printer may have printed instead.
+    return `Printed ${plural(rec.count, 'label')} on ${rec.printer || printerName}${rec.note ? `. ${rec.note}` : ''}`;
   }
   run = { ...run, at: run.at || now() };
   const pages = await call('render_pages', { req: run });
@@ -185,7 +195,7 @@ export async function loadPrinters() {
 function prnFields() {
   const p = cur, type = typeOf(p);
   const inp = (label, key, kind = 'text', extra = '') => `<label>${label} <input type="${kind}" data-p2="${key}" value="${esc(p[key] ?? '')}" ${extra}></label>`;
-  const sel = (label, key, opts) => `<label>${label} <select data-p2="${key}">${opts.map(([v, t]) => `<option value="${v}" ${String(p[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const sel = (label, key, opts) => `<label>${label} <select data-p2="${key}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(p[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   const list = (label, names) => `<label>${label} <select data-p2="queue"><option value="">Choose…</option>${[...new Set([...names, p.queue].filter(Boolean))].map((q) => `<option ${q === p.queue ? 'selected' : ''}>${esc(q)}</option>`).join('')}</select></label>`;
   const check = (label, key) => `<label class="check">${label} <input type="checkbox" data-p2="${key}" ${p[key] ? 'checked' : ''}></label>`;
   const dpi = sel('Resolution', 'dpi', [[203, '203 dpi (8 dots/mm)'], [300, '300 dpi (12 dots/mm)'], [600, '600 dpi (24 dots/mm)']]);
@@ -221,6 +231,18 @@ function prnFields() {
     h += '<p class="hint">For pictures and grey: a higher number prints more of it black (1 to 254).</p>';
     h += check('Upside down', 'upside_down') + check('Turn 90°', 'quarter_turn');
     hint = 'NOT PROVEN on a real printer yet: EZPL, TSPL, cutter and peel modes, RFID. Print a test label first.';
+  }
+  // What happens when it cannot print.
+  const spare = state.printers.filter((x) => x.name !== oldName && x.name !== p.name).map((x) => [x.name, esc(x.name)]);
+  if (p.backup && !spare.some(([n]) => n === p.backup)) spare.push([p.backup, `${esc(p.backup)} (not set up)`]);
+  h += '<h3>If it cannot print</h3>';
+  h += sel('Backup printer', 'backup', [['', 'None'], ...spare]);
+  h += '<p class="hint">Prints the job instead when this printer cannot be reached or is not ready. Choose one that takes the same labels.</p>';
+  h += check('Jobs wait', 'hold');
+  h += '<p class="hint">A job that cannot print waits and prints by itself when the printer works again, in the order it came. Without this it fails. Waiting jobs are in History.</p>';
+  if (p.language !== 'driver' && type !== 'remote' && p.connection === 'tcp') {
+    h += check('Ask if ready', 'check_first');
+    h += '<p class="hint">Asks the printer before each job. Out of labels or ribbon, an open lid or a pause then counts as cannot print. NOT PROVEN on a real printer yet.</p>';
   }
   $('#prnfields').innerHTML = `${h}<p class="hint">${hint}</p>`;
   $('#prnstatus').disabled = p.language === 'driver' && type !== 'remote';
@@ -301,9 +323,9 @@ let history = [];
 const keyValues = (h, v) => Object.entries(v || {}).sort(([a], [b]) => (h.first?.[a] === h.last?.[a]) - (h.first?.[b] === h.last?.[b])).slice(0, 4).map(([k, x]) => `${k}=${x}`).join(', ');
 function renderHistory() {
   const q = $('#histfind').value.trim().toLowerCase();
-  const rows = history.map((h, i) => [h, i]).filter(([h]) => !q || JSON.stringify([h.time, h.label, h.file, h.printer, h.by, h.first, h.last]).toLowerCase().includes(q));
+  const rows = history.map((h, i) => [h, i]).filter(([h]) => !q || JSON.stringify([h.time, h.label, h.file, h.printer, h.by, h.first, h.last, h.note]).toLowerCase().includes(q));
   $('#histlist').innerHTML = rows.length
-    ? `<table><thead><tr><th>Time</th><th>Label</th><th>Printer</th><th>By</th><th>Labels</th><th>First</th><th>Last</th><th></th></tr></thead><tbody>${rows.map(([h, i]) => `<tr><td>${esc(h.time)}</td><td title="${esc(h.file)}">${esc(h.label)}${h.version ? ` v${esc(h.version)}` : ''}${h.reprint ? ' (reprint)' : ''}</td><td>${esc(h.printer)}</td><td>${esc(h.by || '')}</td><td>${h.count}</td><td title="${esc(keyValues(h, h.first))}">${esc(keyValues(h, h.first))}</td><td title="${esc(keyValues(h, h.last))}">${esc(keyValues(h, h.last))}</td><td>${h.job ? `<button type="button" class="small" data-again="${i}">Reprint…</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+    ? `<table><thead><tr><th>Time</th><th>Label</th><th>Printer</th><th>By</th><th>Labels</th><th>First</th><th>Last</th><th></th></tr></thead><tbody>${rows.map(([h, i]) => `<tr><td>${esc(h.time)}</td><td title="${esc(h.file)}">${esc(h.label)}${h.version ? ` v${esc(h.version)}` : ''}${h.reprint ? ' (reprint)' : ''}</td><td title="${esc(h.note || '')}">${esc(h.printer)}${h.note ? ' <span class="note">*</span>' : ''}</td><td>${esc(h.by || '')}</td><td>${h.count}</td><td title="${esc(keyValues(h, h.first))}">${esc(keyValues(h, h.first))}</td><td title="${esc(keyValues(h, h.last))}">${esc(keyValues(h, h.last))}</td><td>${h.job ? `<button type="button" class="small" data-again="${i}">Reprint…</button>` : ''}</td></tr>`).join('')}</tbody></table>`
     : `<p class="hint" style="padding:6px">${history.length ? 'Nothing found.' : 'Nothing printed yet.'}</p>`;
 }
 export async function openHistory() {
@@ -311,8 +333,14 @@ export async function openHistory() {
   $('#histfind').value = '';
   $('#histerr').textContent = '';
   renderHistory();
+  await refreshQueue();
   $('#histdlg').showModal();
 }
+// A waiting job was printed from the queue.
+document.addEventListener('lf-queue', async () => {
+  if (!$('#histdlg').open) return;
+  try { history = await call('print_history'); renderHistory(); } catch (e) { /* the list stays */ }
+});
 $('#histfind').addEventListener('input', renderHistory);
 $('#histlist').addEventListener('click', async (e) => {
   const i = e.target.dataset.again;

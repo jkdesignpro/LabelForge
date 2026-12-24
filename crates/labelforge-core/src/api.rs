@@ -622,6 +622,46 @@ pub struct PrintRecord {
     /// of the label. Empty when unknown.
     pub by: String,
     pub version: String,
+    /// Not printed yet: why the job waits for its printer (see
+    /// [`crate::queue`]). Such a record is not in the history.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub waiting: String,
+    /// What was unusual: printed by the backup printer, or after a wait.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// "3 labels printed", or "3 labels waiting for the printer" for a job in
+/// the queue.
+pub fn outcome(count: u64, waiting: bool) -> String {
+    format!("{count} label{} {}", if count == 1 { "" } else { "s" }, if waiting { "waiting for the printer" } else { "printed" })
+}
+
+/// Why a run did not print.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failed {
+    pub message: String,
+    /// The printer could not take the job (off, not reachable, not ready).
+    /// Otherwise the label or its data is wrong, and no printer can print it.
+    pub printer: bool,
+    /// Part of the run had already been sent.
+    pub sent: bool,
+}
+
+impl From<String> for Failed {
+    fn from(message: String) -> Failed {
+        Failed { message, printer: false, sent: false }
+    }
+}
+
+impl From<&str> for Failed {
+    fn from(message: &str) -> Failed {
+        message.to_string().into()
+    }
+}
+
+fn printer_failed(sent: bool) -> impl Fn(String) -> Failed {
+    move |message| Failed { message, printer: true, sent }
 }
 
 /// Bitmaps made and sent at a time, to keep long runs out of memory.
@@ -629,9 +669,15 @@ const BATCH: usize = 200;
 
 /// Render the run at the printer's resolution, build the job and send it.
 pub fn print_direct(req: &DirectRequest) -> Result<PrintRecord, String> {
+    try_direct(req).map_err(|f| f.message)
+}
+
+/// The same, and say whether the printer or the label was the problem.
+pub fn try_direct(req: &DirectRequest) -> Result<PrintRecord, Failed> {
     let p = &req.printer;
     if p.connection == "remote" {
-        return crate::remote::print(req);
+        // The other LabelForge answers with what is wrong with the label; only silence is the printer's fault.
+        return crate::remote::print(req).map_err(|m| Failed { printer: m.starts_with("Cannot reach "), sent: false, message: m });
     }
     let mut run = req.run.clone();
     // Barcode bars must be whole dots of this printer.
@@ -657,10 +703,18 @@ pub fn print_direct(req: &DirectRequest) -> Result<PrintRecord, String> {
             check_sms_r1(&svgs)?;
         }
         let title = if label.name.trim().is_empty() { "LabelForge" } else { label.name.trim() };
-        crate::driver::print(p, &crate::driver::Job { title, pages: &svgs, width_mm: w, height_mm: h, to_file: "", duplex })?;
+        crate::driver::print(p, &crate::driver::Job { title, pages: &svgs, width_mm: w, height_mm: h, to_file: "", duplex }).map_err(printer_failed(false))?;
     } else {
         if !label.rfid_epc.trim().is_empty() && label.sheet.is_some() {
             return Err("RFID labels cannot be printed several to a page".into());
+        }
+        if p.check_first && p.connection == "tcp" {
+            // A printer that gives no status is not held back: only a clear "not ready" is.
+            match crate::status::query(p) {
+                Ok(s) if !s.ok => return Err(printer_failed(false)(format!("{} is not ready: {}", if p.name.is_empty() { "The printer" } else { &p.name }, s.text))),
+                Err(e) if e.starts_with("Cannot reach ") || e.starts_with("Printer ") => return Err(printer_failed(false)(e)),
+                _ => {}
+            }
         }
         // A printer set to cut at the end cuts after each batch.
         let by_batch = label.batch.active() && p.mode == "cut_end";
@@ -689,7 +743,7 @@ pub fn print_direct(req: &DirectRequest) -> Result<PrintRecord, String> {
                 labels.push(crate::printer::JobLabel { bitmap, rfid_epc });
             }
             let p = if p.mode == "cut_end" && !cut { &tear } else { p };
-            crate::printer::send(p, &crate::printer::job(&labels, p, w, h)?)?;
+            crate::printer::send(p, &crate::printer::job(&labels, p, w, h)?).map_err(printer_failed(at > 0))?;
             at = end;
         }
     }
@@ -758,7 +812,7 @@ pub fn log_dialog_print(history: &Path, run: &RunRequest, file: &str, reprint_of
     finish(history, rec, run, reprint_of)
 }
 
-fn finish(history: &Path, mut rec: PrintRecord, run: &RunRequest, reprint_of: &str) -> Result<PrintRecord, String> {
+pub(crate) fn finish(history: &Path, mut rec: PrintRecord, run: &RunRequest, reprint_of: &str) -> Result<PrintRecord, String> {
     rec.by = run.by.clone();
     rec.version = run.version.clone();
     if reprint_of.is_empty() {

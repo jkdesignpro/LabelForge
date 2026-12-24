@@ -13,7 +13,7 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.8
+## What works in 0.9
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
   sheet stock (several labels per page, skip used positions); 20 templates to
@@ -51,6 +51,9 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   over the network or USB with status check, to any other installed printer
   with one click, or through the system print dialog. Print part of a run,
   and reprint any earlier run with the same numbers from the print history.
+- **When a printer cannot print**: a backup printer prints instead, or the
+  job waits and prints when the printer works again, and an email tells you;
+  see [docs/QUEUE.md](docs/QUEUE.md).
 - **Batches and both sides**: a header label before and an end label after
   each batch, batches by number of labels or by a changing value, "3 of 10"
   on every label, and a back with its own design; see
@@ -75,7 +78,8 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 
 **NOT PROVEN** on real hardware or servers yet: the Rebo SMS-R1, EZPL, TSPL,
 cutter/peel modes, RFID, Godex printers through ZPL emulation, printing both
-sides through a printer driver, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
+sides through a printer driver, asking a printer if it is ready before a job,
+email alerts against a real mail server, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
 
 ## Install
 

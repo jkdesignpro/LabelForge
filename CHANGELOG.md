@@ -2,6 +2,47 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.9.0] - 2026-12-24
+
+What happens when a printer cannot print.
+
+### Added
+- **Backup printer**: a printer can name another printer that prints the job
+  instead when it cannot be reached or is not ready. The message and the
+  print history say that the backup printer printed. See docs/QUEUE.md.
+- **Print queue**: with *Jobs wait* ticked for a printer, a job that cannot
+  print is kept and printed when the printer works again, in the order the
+  jobs came. LabelForge tries every 30 seconds. Waiting jobs survive a
+  restart.
+- The *History* button shows how many jobs wait. The history window lists
+  them, with *Print now*, *Move to* another printer and *Remove*.
+- **Ask if ready**: a network printer that speaks ZPL, EZPL or TSPL can be
+  asked before each job whether it is ready. Out of labels or ribbon, an open
+  lid or a pause then counts as "cannot print". NOT PROVEN on a real printer.
+- **Email alerts** through your own mail server: when a print that nobody
+  watches fails (Odoo, watched folder, other programs), when a job has waited
+  too long for its printer, and when a backup printer printed. With a test
+  email. NOT PROVEN against a real mail server.
+- All of this works for every way of printing: the print window, the print
+  station, Odoo, the watched folder, other programs over HTTP and printers
+  shared by another computer.
+
+### Changed
+- A print fails at once, and is not sent to the backup printer or kept
+  waiting, when the mistake is in the label and not in the printer.
+- When a run stops half way, the message says that part of it was already
+  sent, and to print the rest with *Only labels*.
+- Odoo is told "Waiting for the printer" for a job that waits, and the
+  watched folder and the Odoo rules write "labels waiting for the printer" in
+  their log instead of "printed".
+- Over HTTP, the answer to a print that waits has `"waiting"` with the
+  reason.
+- The print history shows a `*` at the printer when there is something to
+  say about the print: point at it to read what.
+
+### Credits
+- Emails are sent with [lettre](https://lettre.rs) (MIT licence).
+
 ## [0.8.0] - 2026-12-24
 
 Batches with header and end labels, and both sides of a label.

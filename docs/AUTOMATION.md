@@ -63,6 +63,11 @@ The answer is the line for the print history, with the number of labels and
 the first and last values (such as the serial numbers that were used), or
 `{"error": "…"}`.
 
+If the printer could not print and its jobs wait (see [QUEUE.md](QUEUE.md)),
+the answer has `"waiting"` with the reason. The labels are then not printed
+yet: LabelForge prints them when the printer works again. `"note"` says so
+when the backup printer printed instead.
+
 ## Print by dropping a file
 
 Turn on *Watch a folder* and choose the folder.

@@ -199,8 +199,13 @@ impl Worker {
             let what = format!("Odoo: {} on {}", j.ticket.label, j.ticket.printer);
             let result = match print_tracked(offer, &Ticket { by: "Odoo".into(), ..j.ticket.clone() }, &j.track) {
                 Ok((rec, numbers)) => {
-                    log(Ok(format!("{what}: {} label{} printed", rec.count, if rec.count == 1 { "" } else { "s" })));
-                    json!({ "id": j.id, "ok": true, "numbers": numbers })
+                    log(Ok(format!("{what}: {}", labelforge_core::api::outcome(rec.count, !rec.waiting.is_empty()))));
+                    if rec.waiting.is_empty() {
+                        json!({ "id": j.id, "ok": true, "numbers": numbers })
+                    } else {
+                        // Accepted: it prints when the printer is back, with these numbers.
+                        json!({ "id": j.id, "ok": true, "numbers": numbers, "message": format!("Waiting for the printer: {}", rec.waiting) })
+                    }
                 }
                 Err(e) => {
                     log(Err(format!("{what}: {e}")));

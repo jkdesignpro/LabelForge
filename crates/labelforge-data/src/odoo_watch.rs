@@ -290,25 +290,25 @@ impl Worker {
                 let what = row.values.get("display_name").or_else(|| row.values.get("name")).filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| format!("record {id}"));
                 let result = p.record(&row).and_then(|record| {
                     if record.copies == 0 {
-                        return Ok(0);
+                        return Ok((0, false));
                     }
                     let seen = self.book.rules.get_mut(&key).unwrap();
                     seen.doing.insert(*id);
                     self.save()?;
-                    print_ticket(offer, &Ticket { label: rule.label.clone(), printer: rule.printer.clone(), records: vec![record], by: "Odoo rule".into(), ..Default::default() }).map(|r| r.count)
+                    print_ticket(offer, &Ticket { label: rule.label.clone(), printer: rule.printer.clone(), records: vec![record], by: "Odoo rule".into(), ..Default::default() }).map(|r| (r.count, !r.waiting.is_empty()))
                 });
                 let seen = self.book.rules.get_mut(&key).unwrap();
                 seen.doing.remove(id);
                 match result {
-                    Ok(n) => {
+                    Ok((n, waiting)) => {
                         seen.done.insert(*id);
                         self.save()?;
                         printed += n;
                         if n > 0 {
                             failed.clear();
                             self.said.remove(&key);
-                            log(Ok(format!("Odoo, {name}: {what}, {n} label{} printed", if n == 1 { "" } else { "s" })));
-                            self.after(rule, *id, n, log);
+                            log(Ok(format!("Odoo, {name}: {what}, {}", api::outcome(n, waiting))));
+                            self.after(rule, *id, n, waiting, log);
                         }
                     }
                     Err(e) => {
@@ -335,10 +335,15 @@ impl Worker {
     }
 
     /// Tell Odoo that the record was printed, if the rule asks for it.
-    fn after(&self, rule: &Rule, id: i64, n: u64, log: &dyn Fn(Result<String, String>)) {
+    fn after(&self, rule: &Rule, id: i64, n: u64, waiting: bool, log: &dyn Fn(Result<String, String>)) {
         let (model, name) = (rule.model.trim(), rule.name.trim());
         if rule.note {
-            let body = format!("LabelForge printed {n} label{} '{}' on {}.", if n == 1 { "" } else { "s" }, rule.label.trim(), self.station);
+            let s = if n == 1 { "" } else { "s" };
+            let body = if waiting {
+                format!("LabelForge has {n} label{s} '{}' waiting for the printer on {}.", rule.label.trim(), self.station)
+            } else {
+                format!("LabelForge printed {n} label{s} '{}' on {}.", rule.label.trim(), self.station)
+            };
             if let Err(e) = odoo::kw(&self.conn, model, "message_post", Some(&[id]), json!({ "body": body })) {
                 log(Err(format!("Odoo, {name}: the note on record {id} could not be written: {e}")));
             }
