@@ -3,6 +3,7 @@
 //! behave the same.
 
 use crate::odoo_jobs::{self, Poller, Station};
+use crate::odoo_watch::{self, Rule, Watch};
 use crate::watch::Watcher;
 use crate::Connection;
 use labelforge_core::api;
@@ -43,6 +44,8 @@ pub struct Settings {
     /// Print jobs from Odoo (see [`odoo_jobs`]), with this saved connection.
     pub odoo_jobs: bool,
     pub odoo_connection: String,
+    /// Print what is new in Odoo without the app there (see [`odoo_watch`]).
+    pub odoo_rules: Vec<Rule>,
     /// Name of this computer in Odoo. Empty = the system's name for it.
     pub station: String,
     /// Made once; tells computers apart when they have the same name.
@@ -66,6 +69,9 @@ struct Services {
     /// The poller, what it was started with, and why it could not start.
     odoo: Option<(Poller, String)>,
     odoo_error: String,
+    /// The watch for the rules, and what it was started with.
+    rules: Option<(Watch, String)>,
+    rules_error: String,
 }
 
 struct Inner {
@@ -174,6 +180,27 @@ impl App {
             let (a, b) = (self.clone(), self.clone());
             v.watcher = Some(crate::watch::start(PathBuf::from(s.watch_dir.trim()), move || a.offer(), move |r| b.log(r)));
         }
+        v.rules_error.clear();
+        if s.odoo_rules.iter().any(|r| r.on) {
+            match self.connection(&s.odoo_connection).filter(|c| c.kind == "odoo").ok_or_else(|| "Choose the Odoo connection".to_string()).and_then(|c| Ok((c, self.0.host.data_dir()?))) {
+                Ok((conn, dir)) => {
+                    let name = if s.station.trim().is_empty() { odoo_jobs::computer_name() } else { s.station.trim().into() };
+                    // Changing another setting must not interrupt a print job.
+                    let with = format!("{}\n{}\n{name}\n{}", json!(conn), conn.secret, json!(s.odoo_rules));
+                    if v.rules.as_ref().is_none_or(|(_, w)| *w != with) {
+                        v.rules = None;
+                        let (a, b) = (self.clone(), self.clone());
+                        v.rules = Some((odoo_watch::start(conn, name, dir, s.odoo_rules.clone(), move || a.offer(), move |r| b.log(r)), with));
+                    }
+                }
+                Err(e) => {
+                    v.rules = None;
+                    v.rules_error = e;
+                }
+            }
+        } else {
+            v.rules = None;
+        }
         v.odoo_error.clear();
         if !s.odoo_jobs {
             v.odoo = None;
@@ -246,6 +273,7 @@ impl App {
             "png" => Ok(labelforge_core::render::base64(&api::png(get(a, "req")?)?).into()),
             "pdf" => Ok(labelforge_core::render::base64(&api::pdf(&get(a, "req")?)?).into()),
             "symbologies" => Ok(api::symbologies()),
+            "fonts" => out(labelforge_core::text::families()),
             "sms_r1" => Ok(api::sms_r1_materials()),
             "example_label" => Ok(include_str!("../../../examples/part-tag.lfl").into()),
             "outline" => out(vector::outline(text(a, "svg"))?),
@@ -320,8 +348,13 @@ impl App {
                 Ok(json!({
                     "running": v.server.is_some(), "error": v.server_error, "port": v.server.as_ref().map(|s| s.port),
                     "address": own_address(), "key": host.secret("share").unwrap_or_default(),
-                    "watching": v.watcher.is_some(), "odoo": v.odoo.as_ref().map(|(p, _)| p.state()), "odoo_error": v.odoo_error, "log": *self.0.log.lock().unwrap_or_else(|e| e.into_inner()),
+                    "watching": v.watcher.is_some(), "odoo": v.odoo.as_ref().map(|(p, _)| p.state()), "odoo_error": v.odoo_error,
+                    "rules": v.rules.as_ref().map(|(w, _)| w.state()), "rules_error": v.rules_error, "log": *self.0.log.lock().unwrap_or_else(|e| e.into_inner()),
                 }))
+            }
+            "odoo_rule_check" => {
+                let conn = self.connection(text(a, "connection")).filter(|c| c.kind == "odoo").ok_or("Choose the Odoo connection first")?;
+                odoo_watch::check(&conn, &get(a, "rule")?, &self.offer())
             }
             "new_share_key" => {
                 let k = remote::new_key()?;

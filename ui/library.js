@@ -5,6 +5,7 @@ import { $, $$, TAURI, ask, blankLabel, call, catalog, esc, state, status, why }
 import { forgetRecent, mutate, openPath, recentFiles, startFrom } from './app.js';
 import { openConnections } from './data.js';
 import { renderMakerButtons } from './makers.js';
+import { renderRules, renderRuleState } from './rules.js';
 import { ROLLS, SHEETS, SMS_R1 } from './stock.js';
 import { SYMBOLS } from './symbols.js';
 import { TEMPLATES } from './templates.js';
@@ -279,11 +280,12 @@ function renderSettings() {
     <label class="check">Watch a folder <input type="checkbox" data-s="watch" ${set.watch ? 'checked' : ''}></label>
     ${row('watch_dir', 'Watched folder', 'Other software drops a CSV or JSON file here and LabelForge prints it. The labels come from the labels folder.')}`;
   const odoos = set.connections.filter((c) => c.kind === 'odoo').map((c) => c.name);
-  $('#setodoo').innerHTML = `<label class="check">Print jobs from Odoo <input type="checkbox" data-s="odoo_jobs" ${set.odoo_jobs ? 'checked' : ''}></label>
-    <p class="hint">Print from products, lots, transfers and orders in Odoo, on the printers of this computer. Needs the LabelForge app in your own Odoo (see docs/ODOO.md) and the labels folder.</p>
-    <label>Connection <span class="row"><select data-s="odoo_connection"><option value="">${odoos.length ? 'Choose…' : 'No Odoo connection yet'}</option>${odoos.map((n) => `<option ${n === set.odoo_connection ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><button type="button" class="small" id="odooconn">Connections…</button></span></label>
-    <label>This computer is called <input data-s="station" value="${esc(set.station || '')}" placeholder="${esc(set.defaults.station)}"></label><div id="odoostate"></div>`;
+  $('#setodoo').innerHTML = `<label>Connection <span class="row"><select data-s="odoo_connection"><option value="">${odoos.length ? 'Choose…' : 'No Odoo connection yet'}</option>${odoos.map((n) => `<option ${n === set.odoo_connection ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><button type="button" class="small" id="odooconn">Connections…</button></span></label>
+    <label>This computer is called <input data-s="station" value="${esc(set.station || '')}" placeholder="${esc(set.defaults.station)}"></label>
+    <label class="check">Print jobs from Odoo <input type="checkbox" data-s="odoo_jobs" ${set.odoo_jobs ? 'checked' : ''}></label>
+    <p class="hint">A Print label button in Odoo on products, lots, transfers and orders, for the printers of this computer. Needs the LabelForge app in Odoo (Odoo.sh or your own server, see docs/ODOO.md) and the labels folder.</p><div id="odoostate"></div>`;
   $('#odooconn').onclick = () => openConnections(set.odoo_connection, 'odoo');
+  renderRules(set);
   if ($('#addsymdir')) $('#addsymdir').onclick = async () => { const d = await call('pick_folder'); if (d) { set.symbol_dirs.push(d); renderSettings(); renderShare(); } };
 }
 async function renderShare() {
@@ -296,6 +298,7 @@ async function renderShare() {
 function renderLog(s) {
   $('#odoostate').innerHTML = s.odoo_error ? `<p class="err">${esc(s.odoo_error)}</p>` : !s.odoo ? ''
     : s.odoo.error ? `<p class="err">Odoo: ${esc(s.odoo.error)}</p>` : `<p class="ok">${s.odoo.connected ? 'Connected to Odoo, waiting for print jobs.' : 'Connecting to Odoo…'}</p>`;
+  renderRuleState(s);
   $('#watchlog').innerHTML = s.log.length ? `<table>${s.log.map((l) => `<tr><td>${esc(l.time)}</td><td class="${l.ok ? '' : 'err'}">${esc(l.text)}</td></tr>`).join('')}</table>` : '';
 }
 async function renderCounters() {
@@ -341,6 +344,8 @@ $('#setsave').onclick = async () => {
     if (set.watch && !set.labels_dir) throw new Error('Choose the labels folder too: watched files name the label to print');
     if (set.odoo_jobs && !set.labels_dir) throw new Error('Choose the labels folder too: Odoo prints the labels that are in it');
     if (set.odoo_jobs && !set.odoo_connection) throw new Error('Choose the Odoo connection to print jobs from');
+    if (set.odoo_rules.some((r) => r.on) && !set.odoo_connection) throw new Error('Choose the Odoo connection for the rules');
+    if (set.odoo_rules.some((r) => r.on) && !set.labels_dir) throw new Error('Choose the labels folder too: the rules print the labels that are in it');
     const { defaults, printers, connections, ...settings } = set;
     await call('save_settings', { settings });
     set = await call('get_settings');

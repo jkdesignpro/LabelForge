@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 name=lf-odoo-test
 port=${PORT:-8169}
 clean() { docker rm -f "$name" "$name-db" >/dev/null 2>&1 || true; docker network rm "$name" >/dev/null 2>&1 || true; }
-trap clean EXIT
+# KEEP=1 leaves Odoo running afterwards, to try things by hand.
+[ -n "${KEEP:-}" ] || trap clean EXIT
 clean
 docker network create "$name" >/dev/null
 docker run -d --name "$name-db" --network "$name" -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres postgres:16 >/dev/null
@@ -29,4 +30,5 @@ print('KEY=' + key)
 PY
 )
 for _ in $(seq 60); do curl -sf --noproxy '*' -o /dev/null "http://127.0.0.1:$port/web/login" && break; sleep 1; done
+[ -z "${KEEP:-}" ] || echo "ODOO_URL=http://127.0.0.1:$port ODOO_DB=shop ODOO_KEY=$key" > /tmp/$name.env
 ODOO_URL="http://127.0.0.1:$port" ODOO_DB=shop ODOO_KEY="$key" node tools/odoo-test.cjs

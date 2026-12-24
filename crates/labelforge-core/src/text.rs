@@ -130,6 +130,14 @@ pub fn measure(family: &str, bold: bool, italic: bool, size_mm: f64, text: &str)
     em * size_mm
 }
 
+/// Names of the fonts on this computer, sorted.
+pub fn families() -> Vec<String> {
+    let mut names: Vec<String> = fonts().faces().filter_map(|f| f.families.first().map(|(n, _)| n.clone())).filter(|n| !n.starts_with('.')).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// One laid-out line: its spans and total width in mm.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {

@@ -63,6 +63,24 @@ fn find_printer<'a>(offer: &'a Offer, name: &str) -> Result<&'a Printer, String>
     local.find(|p| p.name.eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("There is no printer called '{}' here", name.trim()))
 }
 
+/// The label file with this name in the labels folder.
+pub fn label_file(offer: &Offer, name: &str) -> Result<crate::library::Item, String> {
+    let dir = offer.labels_dir.as_ref().ok_or("No labels folder is set in Settings")?;
+    let want = name.trim().trim_end_matches(".lfl");
+    if want.is_empty() {
+        return Err("Say which label to print".into());
+    }
+    let full = |i: &crate::library::Item| if i.group.is_empty() { i.name.clone() } else { format!("{}/{}", i.group, i.name) };
+    let items = crate::library::labels(dir)?;
+    let hits: Vec<_> = items.iter().filter(|i| full(i).eq_ignore_ascii_case(want)).collect();
+    let hits = if hits.is_empty() { items.iter().filter(|i| i.name.eq_ignore_ascii_case(want)).collect() } else { hits };
+    match hits[..] {
+        [i] => Ok(i.clone()),
+        [] => Err(format!("There is no label called '{want}' in the labels folder")),
+        _ => Err(format!("Several labels are called '{want}'. Add the folder, for example '{}'", full(hits[0]))),
+    }
+}
+
 /// Only one job at a time, so jobs from two places do not mix.
 static PRINTING: Mutex<()> = Mutex::new(());
 
@@ -74,20 +92,7 @@ pub fn print_ticket(offer: &Offer, t: &Ticket) -> Result<PrintRecord, String> {
 /// The same, and return the value called `track` (empty = none) of every
 /// label, one list per record.
 pub fn print_tracked(offer: &Offer, t: &Ticket, track: &str) -> Result<(PrintRecord, Vec<Vec<String>>), String> {
-    let dir = offer.labels_dir.as_ref().ok_or("No labels folder is set in Settings")?;
-    let want = t.label.trim().trim_end_matches(".lfl");
-    if want.is_empty() {
-        return Err("Say which label to print".into());
-    }
-    let full = |i: &crate::library::Item| if i.group.is_empty() { i.name.clone() } else { format!("{}/{}", i.group, i.name) };
-    let items = crate::library::labels(dir)?;
-    let hits: Vec<_> = items.iter().filter(|i| full(i).eq_ignore_ascii_case(want)).collect();
-    let hits = if hits.is_empty() { items.iter().filter(|i| i.name.eq_ignore_ascii_case(want)).collect() } else { hits };
-    let item = match hits[..] {
-        [i] => i,
-        [] => return Err(format!("There is no label called '{want}' in the labels folder")),
-        _ => return Err(format!("Several labels are called '{want}'. Add the folder, for example '{}'", full(hits[0]))),
-    };
+    let item = label_file(offer, &t.label)?;
     let printer = find_printer(offer, &t.printer)?.clone();
     let label = crate::library::read_label(std::path::Path::new(&item.path))?;
     let mut run = RunRequest { label, inputs: t.values.clone(), quantity: t.quantity.max(1), records: t.records.clone(), ..Default::default() };

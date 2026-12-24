@@ -73,6 +73,7 @@ async function odoo(model, method, args) {
       const [move] = await odoo('stock.move', 'search', { domain: [['picking_id', '=', picking]] });
       await odoo('stock.move', 'write', { ids: [move], vals: { move_line_ids: [[5], [0, 0, { product_id: product, quantity: qty, lot_name: 'LOT' + picking, location_id: from, location_dest_id: to }]], picked: true } });
       await odoo('stock.picking', 'button_validate', { ids: [picking] });
+      return picking;
     };
     const jobs = (state) => odoo('labelforge.job', 'search_read', { domain: [['label_id', '=', lab.id], ['state', '=', state]], fields: ['total', 'first', 'last', 'message', 'state'], order: 'id' });
     await receive(3);
@@ -116,6 +117,36 @@ async function odoo(model, method, args) {
     assert.match(stopped.message, /stopped while/);
     assert.equal(got.length, 3);
     console.log('ok    after a crash the job in progress is reported, and the next one prints once');
+
+    // Without the app: rules in LabelForge that watch Odoo.
+    await odoo('labelforge.label', 'write', { ids: [lab.id], vals: { auto: 'no' } });
+    const text = fs.readFileSync(path.join(repo, 'ui/rules.js'), 'utf8');
+    const moments = eval(text.slice(text.indexOf('[', text.indexOf('const MOMENTS')), text.indexOf('];', text.indexOf('const MOMENTS')) + 1));
+    for (const [what, model, domain, copies] of moments) {
+      const r = await api('odoo_rule_check', { connection: 'Odoo', rule: { name: what, model, domain, copies, label: 'Shop/' + name } });
+      assert(r.count >= 0, what);
+    }
+    const mine = (d) => JSON.stringify([...JSON.parse(d), ['product_id', '=', product]]);
+    const rules = [
+      { name: 'Lines', on: true, model: 'stock.move.line', domain: mine(moments[1][2]), label: 'Shop/' + name, printer: 'Godex', copies: 'quantity', fill: 'part = product_id.default_code\nmaterial = lot_id.name' },
+      { name: 'Receipts', on: true, model: 'stock.picking', domain: mine(moments[0][2]), label: 'Shop/' + name, printer: 'Godex', fill: 'part = name\nmaterial = partner_id.name', note: true, set_field: 'note', set_value: 'Label printed' },
+    ];
+    await api('save_settings', { settings: { labels_dir: labels, odoo_connection: 'Odoo', station: 'e2e-pc', odoo_rules: rules } });
+    await until('the rules', async () => { const s = await api('share_status'); if (s.rules?.error) throw new Error(s.rules.error); return s.rules?.connected; });
+    const before = got.length;
+    const picking = await receive(2);
+    await until('both rules to print', () => got.length === before + 2, 40000).catch(async (e) => { throw new Error(e.message + '\n' + JSON.stringify(await api('share_status'), null, 1)); });
+    const runs = (await api('print_history')).slice(0, 2).map((h) => [h.count, h.first.part, h.first.material]).sort();
+    const [pick] = await odoo('stock.picking', 'read', { ids: [picking], fields: ['name', 'note'] });
+    assert.deepEqual(runs, [[1, pick.name, ''], [2, name, 'LOT' + picking]]);
+    await until('the note in Odoo', async () => (await odoo('mail.message', 'search_count', { domain: [['model', '=', 'stock.picking'], ['res_id', '=', picking], ['body', 'ilike', 'LabelForge printed 1 label']] })) === 1);
+    await until('the field in Odoo', async () => /Label printed/.test((await odoo('stock.picking', 'read', { ids: [picking], fields: ['note'] }))[0].note));
+    // Odoo changed the receipt when it took the note: that must not print it again.
+    await wait(12000);
+    assert.equal(got.length, before + 2);
+    const log = (await api('share_status')).log.map((l) => l.text).join('\n');
+    assert.match(log, /that were already there are not printed/);
+    console.log('ok    rules without the app: every Odoo moment is valid, a receipt prints once per rule, Odoo gets the note');
   } finally {
     lf.kill('SIGKILL');
     sink.close();

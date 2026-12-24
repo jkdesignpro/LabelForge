@@ -25,6 +25,6 @@
     { "id": "qr", "x_mm": 68.0, "y_mm": 4.0, "w_mm": 28.0, "h_mm": 28.0,
       "kind": { "type": "barcode", "symbology": "qr", "data": "{part};{sn}", "qr_ecc": "M" } },
     { "id": "sntext", "x_mm": 68.0, "y_mm": 36.0, "w_mm": 28.0, "h_mm": 8.0,
-      "kind": { "type": "text", "text": "{sn}", "font": "Helvetica", "size_pt": 9.0, "bold": true, "align": "center", "color": "#000000", "inverse": true } }
+      "kind": { "type": "text", "text": "{sn}", "font": "Helvetica", "size_pt": 9.0, "bold": true, "align": "center", "valign": "middle", "color": "#000000", "inverse": true } }
   ]
 }

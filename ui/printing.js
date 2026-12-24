@@ -187,12 +187,14 @@ function prnFields() {
     h += dpi;
     h += inp('Darkness', 'darkness', 'number', `min="-1" max="${{ zpl: 30, tspl: 15, ezpl: 19 }[p.language]}" title="-1 = keep the printer's setting"`);
     h += inp('Speed in/s', 'speed', 'number', 'min="0" max="14" title="0 = keep the printer\'s setting"');
+    h += '<p class="hint">Darkness -1 and speed 0 leave the printer as it is set.</p>';
     h += sel('Print method', 'ribbon', [['', "Keep the printer's setting"], ['transfer', 'With a ribbon'], ['direct', 'Heat-sensitive labels']]);
     h += sel('Media', 'media', [['gap', 'Labels with gaps'], ['mark', 'Black mark'], ['continuous', 'Continuous']]);
     if (p.language !== 'zpl') h += inp('Gap mm', 'gap_mm', 'number', 'step="0.1" min="0"');
     h += sel('After printing', 'mode', [['tear', 'Tear off'], ['peel', 'Peel off'], ['cut', 'Cut every label'], ['cut_end', 'Cut at the end of the job']]);
     h += inp('Shift right mm', 'offset_x_mm', 'number', 'step="0.1"') + inp('Shift down mm', 'offset_y_mm', 'number', 'step="0.1"');
     h += inp('Black below', 'threshold', 'number', 'min="1" max="254" title="Grey level 0-255 that prints black"');
+    h += '<p class="hint">For pictures and grey: a higher number prints more of it black (1 to 254).</p>';
     h += check('Upside down', 'upside_down') + check('Turn 90°', 'quarter_turn');
     hint = 'NOT PROVEN on a real printer yet: EZPL, TSPL, cutter and peel modes, RFID. Print a test label first.';
   }

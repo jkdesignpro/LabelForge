@@ -88,7 +88,7 @@ Status: ✅ done, 🔜 planned, 💭 later.
 ### Odoo integration
 - ✅ Connect with URL, database, login and API key (JSON-2 API, JSON-RPC fallback). Read products, lots, locations, manufacturing orders, deliveries or any model, with a domain filter.
 - ✅ *Print label* button in Odoo 20, printing by itself when a transfer or order is done, printed serials and lots written back (0.5; Odoo.sh or own server).
-- 💭 The same for Odoo Online, which does not accept extra apps: LabelForge would look for new documents itself.
+- ✅ Rules in LabelForge that print by themselves from any Odoo 14 to 20 without the app, also Odoo Online on the Custom plan (0.6).
 
 ### Printing
 - ✅ System driver printing with sheets; direct ZPL/TSPL over network and USB queues; printer setup (dpi, darkness, speed, media, offsets, tear/peel/cut), test label, RFID EPC (ZPL).
@@ -107,7 +107,8 @@ Status: ✅ done, 🔜 planned, 💭 later.
 | 0.3 ✅ | Designer upgrades, layers, cut lines, symbol and icon libraries, templates, Rebo SMS-R1, native EZPL, any installed printer, status, reprints, counter restarts. |
 | 0.4 ✅ | Print station, shared printers, HTTP and watched-folder printing. Released together with 0.3. |
 | 0.5 ✅ | Odoo print button, automatic printing and write-back; label makers for pipes, chemicals, signs, lockout and wires. |
-| 0.6 | Users and passwords, label versions and approval; tables, bullet lists and PDF pictures; fixes from the first Godex and SMS-R1 prints. |
+| 0.6 ✅ | Printing by itself from any Odoo without the app; right-click menu, changing several objects at once, font list, undo by the word; fixes from a bug hunt. |
+| 0.7 | Users and passwords, label versions and approval; tables, bullet lists and PDF pictures; fixes from the first Godex and SMS-R1 prints. |
 | Later | Batch header and end labels, double-sided; print queue, backup printer, email alerts; scales and own forms; printing from a phone or browser; SATO and Honeywell languages. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 

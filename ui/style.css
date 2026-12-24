@@ -148,6 +148,14 @@ button.tiny.set { color: #fff; background: #5a564d; border-color: #5a564d; }
 .layer input[data-y=condition] { flex: 1 1 100%; font-size: 11px; }
 #checks { list-style: none; margin: 0; padding: 0; font-size: 12px; }
 #checks li { padding: 2px 0 2px 8px; border-left: 3px solid #7f9a83; margin-bottom: 3px; color: var(--muted); }
+#checks li.go { cursor: pointer; }
+#checks li.go:hover { background: var(--bg); }
+#ctxmenu { position: fixed; z-index: 50; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 3px 10px rgba(0, 0, 0, .25); padding: 3px; min-width: 150px; display: flex; flex-direction: column; }
+#ctxmenu[hidden] { display: none; }
+#ctxmenu button { border: 0; background: none; text-align: left; padding: 4px 10px; }
+#ctxmenu button:hover:not(:disabled) { background: var(--accent); color: #fff; }
+#ctxmenu button:disabled { color: var(--muted); }
+#ctxmenu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; width: 100%; }
 #checks li.warn { border-color: #d08a00; color: var(--ink); }
 #checks li.bad { border-color: var(--err); color: var(--err); }
 dialog { max-height: 92vh; }
@@ -160,6 +168,11 @@ dialog.wide { width: min(860px, 94vw); }
 #pfrom, #pto { flex: 1; }
 .btnrow { margin: 4px 0 4px 98px; display: flex; gap: 8px; align-items: center; }
 .startcols { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 16px; }
+.rule { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); }
+.rule small { display: block; color: var(--muted); }
+#rulecheck:empty { display: none; }
+#rulecheck { padding: 2px 8px; }
+.viewbar { flex-wrap: wrap; row-gap: 4px; }
 #makerbtns { display: flex; flex-wrap: wrap; gap: 6px; }
 .makecols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
 #makefields label { grid-template-columns: 130px minmax(0, 1fr); }

@@ -36,6 +36,9 @@ const num = (v, min, max, what) => {
 export function expandList(s) {
   const out = [];
   for (const part of s.split(/[,;\n\t]+/).map((x) => x.trim()).filter(Boolean)) {
+    // Single letters: A-F.
+    const abc = part.match(/^([A-Za-z])\s*(?:-|\.\.)\s*([A-Za-z])$/);
+    if (abc && abc[1] < abc[2] && (abc[1] < 'a') === (abc[2] < 'a')) { for (let c = abc[1].charCodeAt(0); c <= abc[2].charCodeAt(0); c++) out.push(String.fromCharCode(c)); continue; }
     const m = part.match(/^(.*?)(\d+)\s*(?:-|\.\.)\s*(.*?)(\d+)$/);
     const [from, to] = m ? [+m[2], +m[4]] : [0, 0];
     // Not a range: a part number such as 100-20, or two different names.
@@ -78,7 +81,7 @@ function pipe(v) {
   const words = (v.words.trim() || contents.replace(/^Your own meaning.*/, 'Contents').replace(/:.*| \(.*/, '')).toUpperCase();
   const wide = widthOf(words, pt) * 1.04 + letter;
   const arrows = { right: [0, 1], left: [1, 0], both: [1, 1], none: [0, 0] }[v.arrow];
-  const note = `${letter} mm letters for a pipe of ${od} mm.`;
+  const note = `${letter} mm letters for a pipe of ${od} mm.${od < 19 ? ' A marker does not fit round a pipe this thin: hang it on as a tag.' : ''}`;
   if (v.standard === 'DIN 2403') {
     const [bg, fg, second] = DIN[v.din];
     const tip = h / 2, w = Math.ceil(wide + tip * (arrows[0] + arrows[1]) + letter);

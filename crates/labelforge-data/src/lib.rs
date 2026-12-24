@@ -8,6 +8,7 @@
 pub mod app;
 pub mod odoo;
 pub mod odoo_jobs;
+pub mod odoo_watch;
 mod sql;
 pub mod watch;
 
@@ -168,8 +169,16 @@ pub fn csv_text(text: &str, delim: &str, limit: usize) -> Result<Table, String> 
     let mut rd = csv::ReaderBuilder::new().delimiter(d).flexible(true).from_reader(text.as_bytes());
     let columns = rd.headers().map_err(|e| format!("CSV: {e}"))?.iter().map(|s| s.to_string()).collect();
     let mut rows = Vec::new();
-    for r in rd.records().take(limit) {
-        rows.push(r.map_err(|e| format!("CSV: {e}"))?.iter().map(|s| s.to_string()).collect());
+    for r in rd.records() {
+        let row: Vec<String> = r.map_err(|e| format!("CSV: {e}"))?.iter().map(|s| s.to_string()).collect();
+        // A line of only separators, as spreadsheets leave at the end.
+        if row.iter().all(|c| c.trim().is_empty()) {
+            continue;
+        }
+        rows.push(row);
+        if rows.len() >= limit {
+            break;
+        }
     }
     Ok(Table { columns, rows })
 }
@@ -235,7 +244,7 @@ mod tests {
 
     #[test]
     fn typed_list() {
-        let src = DataSource { kind: "list".into(), query: "id,copies\nW1,2\nW2,2\n".into(), quantity_column: "copies".into(), ..Default::default() };
+        let src = DataSource { kind: "list".into(), query: "id,copies\nW1,2\n,\n\nW2,2\n , \n".into(), quantity_column: "copies".into(), ..Default::default() };
         assert_eq!(load(&src, None).unwrap(), Table { columns: vec!["id".into(), "copies".into()], rows: vec![vec!["W1".into(), "2".into()], vec!["W2".into(), "2".into()]] });
     }
 

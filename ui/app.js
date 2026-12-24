@@ -46,13 +46,20 @@ export function commit(before) {
     autosaveSoon();
   }
 }
-export function mutate(fn) {
+// What is being typed in, so that a word is one step back and not one for each letter.
+let typing = null;
+export function mutate(fn, tag = '') {
   const before = snapshot();
   fn(state.label);
-  commit(before);
+  const now = Date.now();
+  if (tag && typing?.tag === tag && now - typing.at < 1500 && state.undo.length) {
+    if (before !== snapshot()) { state.redo = []; state.dirty = true; autosaveSoon(); }
+  } else commit(before);
+  typing = tag ? { tag, at: now } : null;
   refresh();
 }
 function step(from, to) {
+  typing = null;
   if (!from.length) return;
   to.push(snapshot());
   state.label = JSON.parse(from.pop());
@@ -172,7 +179,9 @@ $('#layers').addEventListener('change', (e) => {
 
 export function renderChecks() {
   const box = $('#checks');
-  const line = (t, c) => `<li class="${c}">${esc(t)}</li>`;
+  // A check starts with the name of its object: a click selects it.
+  const about = (t) => { const name = t.split(': ')[0]; return t.includes(': ') ? state.label.objects.find((o) => (o.name || o.id) === name) : null; };
+  const line = (t, c) => { const o = about(t); return `<li class="${c}${o ? ' go' : ''}" ${o ? `data-go="${esc(o.id)}" title="Click to select it"` : ''}>${esc(o ? `${describe(o)}: ${t.slice(t.indexOf(': ') + 2)}` : t)}</li>`; };
   let h = state.errors.map((t) => line(t, 'bad')).join('') + state.warnings.map((t) => line(t, state.sms?.errors.includes(t) ? 'bad' : 'warn')).join('');
   if (state.sms) {
     const n = state.sms.ribbons.length;
@@ -212,6 +221,44 @@ function colour(label, key, value) {
   return `<label>${label} <span class="ribbon"><i style="background:${esc(v)}"></i><select data-k="${key}">${known ? '' : `<option value="${esc(v)}">${esc(v)} (not a ribbon)</option>`}
     ${catalog.ribbons.map((r) => `<option value="${hex(r.rgb)}" ${hex(r.rgb) === v ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></span></label>`;
 }
+// ---------- several objects at once ----------
+const same = (list, f) => (list.length && list.every((x) => f(x) === f(list[0])) ? f(list[0]) : '');
+const inkOf = (o) => (o.kind.type === 'text' || o.kind.type === 'barcode' ? o.kind.color : ['rect', 'ellipse', 'line', 'path'].includes(o.kind.type) && !o.kind.cut ? (o.kind.stroke_mm > 0 || !o.kind.fill ? o.kind.stroke : o.kind.fill) : undefined);
+function multiFields(sel) {
+  const texts = sel.filter((x) => x.kind.type === 'text'), inked = sel.filter((x) => inkOf(x) !== undefined);
+  let h = '';
+  if (texts.length) {
+    h += `<p class="hint">Change the ${texts.length === 1 ? 'text' : texts.length + ' texts'}:</p>
+      <div class="pair"><label>Size pt <input type="number" min="1" step="0.5" id="multisize" value="${same(texts, (x) => x.kind.size_pt)}" placeholder="mixed"></label>
+      <label>Font <input id="multifont" list="fontlist" value="${esc(same(texts, (x) => x.kind.font))}" placeholder="mixed"></label></div>
+      <div class="btngrid"><button class="small" data-multi="bold">Bold</button><button class="small" data-multi="italic">Italic</button></div>`;
+  }
+  if (inked.length) h += colour('Colour', 'multi', same(inked, inkOf) || '#000000').replace('data-k="multi"', 'id="multicolour"');
+  return h + `<div class="btngrid"><button class="small" data-multi="locked">${sel.every((x) => x.locked) ? 'Unlock' : 'Lock'}</button></div>`;
+}
+function wireMulti(p) {
+  const texts = () => selected().filter((x) => x.kind.type === 'text');
+  const again = () => { p.dataset.id = ''; renderProps(); };
+  if ($('#multisize')) $('#multisize').oninput = (e) => { const v = parseFloat(e.target.value); if (v >= 1) mutate(() => { for (const x of texts()) x.kind.size_pt = v; }, 'multisize'); };
+  if ($('#multifont')) $('#multifont').onchange = (e) => { const v = e.target.value.trim(); if (v) mutate(() => { for (const x of texts()) x.kind.font = v; }); };
+  if ($('#multicolour')) $('#multicolour').oninput = (e) => {
+    const v = e.target.value;
+    mutate(() => {
+      for (const x of selected()) {
+        if (x.kind.type === 'text' || x.kind.type === 'barcode') x.kind.color = v;
+        else if (inkOf(x) !== undefined) { if (x.kind.stroke_mm > 0 || !x.kind.fill) x.kind.stroke = v; if (x.kind.fill) x.kind.fill = v; }
+      }
+    }, 'multicolour');
+    if (e.target.parentElement.className === 'ribbon') e.target.previousElementSibling.style.background = v;
+  };
+  $$('[data-multi]', p).forEach((b) => (b.onclick = () => {
+    const k = b.dataset.multi, list = k === 'locked' ? selected() : texts();
+    const on = !list.every((x) => (k === 'locked' ? x.locked : x.kind[k]));
+    mutate(() => { for (const x of list) { if (k === 'locked') x.locked = on; else x.kind[k] = on; } });
+    again();
+  }));
+}
+
 function choice(label, key, value, opts) {
   return `<label>${label} <select data-k="${key}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 }
@@ -236,10 +283,12 @@ export function renderProps() {
       <button class="small" data-align="same-w">Same width</button><button class="small" data-align="same-h">Same height</button>
       <button class="small" data-align="center-label-h">Centre on label ↔</button><button class="small" data-align="center-label-v">Centre on label ↕</button></div>
       <div class="btngrid">${grouped ? '<button class="small" id="ungroup">Ungroup</button>' : '<button class="small" id="group">Group</button>'}</div>
+      ${multiFields(sel)}
       ${layers.length ? `<label>Move to layer <select id="multilayer"><option value="?">Choose…</option><option value="">(none)</option>${layers.map((l) => `<option>${esc(l.name)}</option>`).join('')}</select></label>` : ''}`;
     $$('[data-align]', p).forEach((b) => (b.onclick = () => alignSelection(b.dataset.align)));
     if ($('#group')) $('#group').onclick = groupSelection;
     if ($('#ungroup')) $('#ungroup').onclick = ungroupSelection;
+    wireMulti(p);
     if ($('#multilayer')) $('#multilayer').onchange = (e) => { if (e.target.value !== '?') mutate(() => { for (const x of selected()) x.layer = e.target.value; }); };
     return;
   }
@@ -261,7 +310,7 @@ export function renderProps() {
   h += field('Rotation °', 'rotation', o.rotation || 0, 'number', 'step="1" list="rotations"') + '<datalist id="rotations"><option>0</option><option>90</option><option>180</option><option>270</option></datalist>';
   if (k.type === 'text') {
     h += field('Text', 'kind.text', k.text, 'textarea');
-    h += field('Font', 'kind.font', k.font, 'text', 'list="fonts"');
+    h += field('Font', 'kind.font', k.font, 'text', 'list="fontlist"');
     h += field('Size pt', 'kind.size_pt', k.size_pt, 'number', 'step="0.5" min="2"');
     h += '<div class="checks">' + field('Bold', 'kind.bold', k.bold, 'checkbox') + field('Italic', 'kind.italic', k.italic, 'checkbox') + field('Inverse', 'kind.inverse', k.inverse, 'checkbox');
     h += field('Word wrap', 'kind.wrap', !!k.wrap, 'checkbox') + field('Shrink to fit', 'kind.shrink', !!k.shrink, 'checkbox') + field('Rich text', 'kind.rich', !!k.rich, 'checkbox') + '</div>';
@@ -273,7 +322,7 @@ export function renderProps() {
       h += choice('Vertical', 'kind.valign', k.valign || 'top', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]);
       h += field('Line spacing', 'kind.line_spacing', k.line_spacing || 1.2, 'number', 'step="0.05" min="0.5" max="4"');
     }
-    h += '<datalist id="fonts"><option>Helvetica</option><option>Arial</option><option>Arial Narrow</option><option>DIN Alternate</option><option>Courier New</option><option>Times New Roman</option><option>Verdana</option></datalist>';
+
   } else if (k.type === 'barcode') {
     const info = symInfo(k.symbology);
     h += `<label>Type <select data-k="kind.symbology">${Object.entries(SYM_GROUPS).map(([g, gname]) => {
@@ -360,6 +409,9 @@ function onPropInput(e) {
   if (el.type === 'number' || key === 'kind.maxi_mode') {
     v = parseFloat(v);
     if (!isFinite(v)) return;
+    // A box cannot be inside out, and letters and lines have a size.
+    const least = { w_mm: o.kind.type === 'line' ? 0 : 0.1, h_mm: o.kind.type === 'line' ? 0 : 0.1, 'kind.size_pt': 1, 'kind.text_size_pt': 1, 'kind.stroke_mm': 0, 'kind.radius_mm': 0, 'kind.line_spacing': 0.5 }[key];
+    if (least !== undefined && v < least) { if (e.type !== 'change') return; v = least; el.value = v; }
   }
   mutate(() => {
     if (key === 'fillon') o.kind.fill = v ? '#000000' : '';
@@ -368,7 +420,7 @@ function onPropInput(e) {
     else if (key.startsWith('anchor.')) o.anchor[key.slice(7)] = v;
     else if (key.startsWith('kind.')) o.kind[key.slice(5)] = v;
     else o[key] = v;
-  });
+  }, `${o.id}:${key}`);
   if (el.parentElement.className === 'ribbon') el.previousElementSibling.style.background = v;
   // Structure-changing fields rebuild the panel.
   if (REBUILD.includes(key) && e.type === 'change') rebuildProps();
@@ -457,6 +509,24 @@ const VAR_SOURCES = [
   ['fixed', 'Fixed value'], ['prompt', 'Ask when printing'], ['serial', 'Serial / pattern'], ['global', 'Global counter (shared)'],
   ['date', 'Date / time'], ['formula', 'Formula'], ['field', 'Data source column'],
 ];
+/** Give a variable another name, also where it is used. */
+function renameVariable(l, from, to) {
+  const braces = (t) => (typeof t === 'string' ? t.replaceAll(`{${from}}`, `{${to}}`) : t);
+  // In a formula or condition the name stands on its own, but not inside "quotes".
+  const word = /[\p{L}\p{N}_]+/gu;
+  const bare = (t) => (typeof t === 'string' ? t.split(/("(?:\\.|[^"\\])*")/).map((part, i) => (i % 2 ? part : part.replace(word, (w) => (w === from ? to : w)))).join('') : t);
+  for (const o of l.objects) {
+    for (const k of ['text', 'data', 'path', 'maxi_primary']) if (o.kind[k] !== undefined) o.kind[k] = braces(o.kind[k]);
+    if (o.condition) o.condition = bare(o.condition);
+  }
+  if (l.rfid_epc) l.rfid_epc = braces(l.rfid_epc);
+  for (const v of l.variables) {
+    if (v.name === from) v.name = to;
+    for (const k of ['pattern', 'default']) if (v[k] !== undefined) v[k] = braces(v[k]);
+    if (v.expr !== undefined) v.expr = bare(v.expr);
+  }
+}
+
 export function renderVars() {
   const box = $('#vars');
   if (box.contains(document.activeElement)) return;
@@ -520,6 +590,16 @@ export function renderVars() {
           return;
         }
         let val = e.target.value;
+        if (k === 'name') {
+          const to = val.trim();
+          if (!to || /[{}"]/.test(to) || l.variables.some((x, j) => j !== i && x.name === to)) {
+            e.target.value = vv.name;
+            status(to ? `There is already a variable called ${to}, or the name has { } or " in it` : 'A variable needs a name', true);
+            return;
+          }
+          renameVariable(l, vv.name, to);
+          return;
+        }
         if (['start', 'step', 'offset_days', 'offset_months'].includes(k)) val = parseInt(val, 10) || 0;
         if (k === 'source') l.variables[i] = { name: vv.name, source: val, ...defaultsFor(val) };
         else vv[k] = val;
@@ -607,7 +687,12 @@ export function addObject(prefix, props) {
   // Made for a bigger label: shrink it to fit.
   const k = Math.min(1, L.width_mm / (o.w_mm || 1), L.height_mm / (o.h_mm || 1));
   if (props.x_mm === undefined) {
-    if (k < 1 && ['image', 'path', 'barcode'].includes(o.kind.type)) { o.w_mm = round2(o.w_mm * k); o.h_mm = round2(o.h_mm * k); }
+    if (k < 1) {
+      // Leave some room around it, and make the letters smaller too.
+      const f = ['image', 'path', 'barcode'].includes(o.kind.type) ? k : k * 0.9;
+      o.w_mm = round2(o.w_mm * f); o.h_mm = round2(o.h_mm * f);
+      if (o.kind.type === 'text') o.kind = { ...o.kind, size_pt: Math.max(4, Math.floor(o.kind.size_pt * f)) };
+    }
     o.x_mm = round2(Math.max(0, Math.min(o.x_mm, L.width_mm - o.w_mm)));
     o.y_mm = round2(Math.max(0, Math.min(o.y_mm, L.height_mm - o.h_mm)));
   }
@@ -774,6 +859,12 @@ function addRecent(path) {
 }
 function load(label, path, dirty = false) {
   state.label = { ...blankLabel(), ...label };
+  // A file made by hand or by other software: every object needs its own id.
+  const ids = new Set();
+  for (const o of state.label.objects) {
+    if (!o.id || ids.has(o.id)) { let i = 1; while (ids.has(o.kind.type + i) || state.label.objects.some((x) => x.id === o.kind.type + i)) i++; o.id = o.kind.type + i; }
+    ids.add(o.id);
+  }
   state.path = path;
   state.sel = null;
   state.multi = new Set();
@@ -903,7 +994,15 @@ $('#labelform').addEventListener('change', (e) => {
   const k = e.target.dataset.l;
   if (!k) return;
   let v = e.target.value;
-  if (!['name', 'rfid_epc', 'model', 'tape'].includes(k)) { v = parseFloat(v); if (!isFinite(v) || v < 0) return; }
+  if (!['name', 'rfid_epc', 'model', 'tape'].includes(k)) {
+    v = parseFloat(v);
+    const size = k === 'width_mm' || k === 'height_mm';
+    if (!isFinite(v) || v < 0 || (size && (v < 1 || v > 5000))) {
+      e.target.value = state.label[k] ?? '';
+      status(size ? 'A label is between 1 and 5000 mm' : 'That is not a number that can be used here', true);
+      return;
+    }
+  }
   mutate((l) => {
     l[k] = v;
     if (k === 'model' && v === 'sms-r1') { l.dpi = 300; l.tape = l.tape || catalog.tapes[0]?.name || ''; l.sheet = null; }
@@ -920,6 +1019,31 @@ $('#stage').addEventListener('wheel', (e) => {
   $('#zoom').value = '';
   refresh();
 }, { passive: false });
+$('#checks').addEventListener('click', (e) => { const id = e.target.closest('[data-go]')?.dataset.go; if (id && obj(id)) select(id); });
+
+// ---------- right-click menu ----------
+const menu = $('#ctxmenu');
+$('#overlay').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const hit = e.target.closest('.hit');
+  if (hit && !state.multi.has(hit.dataset.id)) select(hit.dataset.id);
+  if (!hit) select(null);
+  const sel = selected(), any = sel.length > 0, grouped = any && sel.every((x) => x.group && x.group === sel[0].group);
+  const items = [
+    ['Cut', any, () => { if (copy()) actions.del(); }], ['Copy', any, copy], ['Paste', isClip(remember.get('clip', '')), pasteOwn], ['Duplicate', any, actions.dup], ['Delete', any, actions.del], null,
+    ['To front', any, actions.front], ['To back', any, actions.back],
+    [any && sel.every((x) => x.locked) ? 'Unlock' : 'Lock', any, () => { const on = !sel.every((x) => x.locked); mutate(() => { for (const x of sel) x.locked = on; }); rebuildProps(); }],
+    [grouped ? 'Ungroup' : 'Group', sel.length > 1, grouped ? ungroupSelection : groupSelection], null,
+    ['Select all', state.label.objects.length > 0, actions.selectall],
+  ];
+  menu.innerHTML = items.map((it, i) => (it ? `<button type="button" data-i="${i}" ${it[1] ? '' : 'disabled'}>${it[0]}</button>` : '<hr>')).join('');
+  menu.hidden = false;
+  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 4) + 'px';
+  menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 4) + 'px';
+  menu.onclick = (c) => { const i = c.target.dataset.i; menu.hidden = true; if (i !== undefined) items[+i][2](); };
+});
+for (const type of ['pointerdown', 'keydown', 'wheel', 'blur']) window.addEventListener(type, (e) => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true; }, true);
+
 $('#addvar').onclick = () => {
   let i = 1;
   while (state.label.variables.some((v) => v.name === 'var' + i)) i++;
@@ -955,7 +1079,7 @@ window.addEventListener('keydown', (e) => {
   const movers = selected().filter((o) => !isLocked(o));
   if (movers.length && move) {
     e.preventDefault();
-    mutate(() => { for (const o of movers) { o.x_mm = round2(o.x_mm + move[0]); o.y_mm = round2(o.y_mm + move[1]); } });
+    mutate(() => { for (const o of movers) { o.x_mm = round2(o.x_mm + move[0]); o.y_mm = round2(o.y_mm + move[1]); } }, 'nudge:' + movers.map((o) => o.id).join());
   }
 });
 
@@ -985,6 +1109,8 @@ async function start() {
   catalog.symbologies = sym;
   catalog.ribbons = sms.ribbons;
   catalog.tapes = sms.tapes;
+  // The fonts of this computer, for the font boxes.
+  call('fonts').then((list) => { $('#fontlist').innerHTML = ['Helvetica', ...list.filter((f) => f !== 'Helvetica')].map((f) => `<option>${esc(f)}</option>`).join(''); }).catch(() => {});
   $('#tape').innerHTML = sms.tapes.map((t) => `<option>${esc(t.name)}</option>`).join('');
   refresh();
   const saved = await call('autosaved').catch(() => null);

@@ -2,6 +2,44 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.6.0] - 2026-12-24
+
+Any Odoo, and a round of fixes and comforts.
+
+### Added
+- **Print by itself from any Odoo, without the app in Odoo**: under
+  *Settings > Odoo*, add a rule such as "a receipt is done" or "a lot is
+  made". LabelForge looks every 10 seconds and prints one label for each new
+  record, on Odoo 14 to 20, Odoo Online (Custom plan), Odoo.sh or your own
+  server. *Try it* shows how many records match and what would print. It can
+  leave a note in Odoo and set a field when printed. See docs/ODOO.md.
+- Odoo data: a field of a linked record, such as `product_id.default_code`.
+- **Right-click menu** in the designer: cut, copy, paste, duplicate, delete,
+  to front or back, lock, group, select all.
+- **Several objects at once**: with more than one selected, set the text size,
+  font, bold, italic, colour and lock for all.
+- The font box lists the fonts of this computer.
+- Lists typed in a maker take letter ranges such as `A-F`.
+- The pipe marker maker says when a pipe is too thin for a marker.
+
+### Changed
+- Undo takes back a word or a move, not one letter or one step at a time.
+- A check that shows a problem names the object by what it is ("Text: PART
+  {part}") and a click selects it.
+- A new object is made smaller when the label is small.
+- The printer dialog explains darkness -1, speed 0 and "Black below".
+- The bar under the label wraps on a small window, so Zoom stays in reach.
+
+### Fixed
+- Renaming a variable left the old name in texts, barcodes, conditions and
+  formulas; these now follow the new name. Two variables cannot have one name.
+- A width or height of 0 or less was accepted for objects and for the label.
+- Lines with nothing in them in a CSV file or a typed list became records.
+- A label file with objects without an id, or with the same id twice, could
+  not be edited properly.
+- "1 objects" in the status bar.
+- The serial number in the part tag example sat at the top of its black box.
+
 ## [0.5.0] - 2026-12-24
 
 Print from Odoo, and labels that make themselves.

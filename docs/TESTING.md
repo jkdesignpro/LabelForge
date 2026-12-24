@@ -44,8 +44,8 @@ PDF" when it is installed.
 `tools/ui-test.cjs` uses the whole interface in a real browser: templates,
 moving and resizing, copy and paste, layers, symbols, SMS-R1 labels, printer
 setup, printing a range to a pretend printer, history and reprint, data, the
-print station, Odoo jobs, the label makers, exports and recovery after a
-crash. `LF_ONLY=makers` runs only the tests with that word in their name.
+print station, Odoo jobs and rules, the label makers, undo, renaming,
+right-click, exports and recovery after a crash. `LF_ONLY=makers` runs only the tests with that word in their name.
 
 ```sh
 cargo build -p labelforge-dev && node tools/ui-test.cjs
@@ -55,13 +55,14 @@ cargo build -p labelforge-dev && node tools/ui-test.cjs
 
 `tools/odoo-test.sh` starts a real Odoo 20 and its database in Docker, runs the
 tests of both Odoo apps, then prints from Odoo through LabelForge to a pretend
-printer, and removes the containers again (about a minute):
+printer, with the button and with rules, and removes the containers again
+(about a minute; `KEEP=1` leaves them running):
 
 ```sh
 cargo build -p labelforge-dev && tools/odoo-test.sh
 ```
 
-Result on 2026-12-24 (0.5.0): all passed on Odoo 20.0 Community.
+Result on 2026-12-24 (0.6.0): all passed on Odoo 20.0 Community.
 
 ## Live database tests
 

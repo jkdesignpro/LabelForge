@@ -233,11 +233,24 @@
     <h2>Settings</h2>
     <h3>Folders</h3><div id="setfolders"></div>
     <h3>Sharing and automation</h3><div id="setshare"></div>
-    <h3>Odoo</h3><div id="setodoo"></div><div id="watchlog" class="datapreview"></div>
+    <h3>Odoo</h3><div id="setodoo"></div><div id="setrules"></div><div id="watchlog" class="datapreview"></div>
     <h3>Counters</h3><div id="setcounters"></div>
     <p id="setabout" class="hint"></p>
     <p id="seterr" class="err"></p>
     <menu><button type="button" id="setsave" class="primary">Save</button><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<div id="ctxmenu" hidden></div>
+<datalist id="fontlist"></datalist>
+
+<dialog id="ruledlg">
+  <form method="dialog" class="form">
+    <h2>Print by itself from Odoo</h2>
+    <div id="rulefields"></div>
+    <div id="rulecheck" class="datapreview"></div>
+    <p id="ruleerr" class="err"></p>
+    <menu><button type="button" id="ruledel">Delete</button><button type="button" id="ruletry">Try it</button><button type="button" id="rulesave" class="primary">OK</button><button value="cancel">Cancel</button></menu>
   </form>
 </dialog>
 

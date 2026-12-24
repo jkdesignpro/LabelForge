@@ -1,16 +1,20 @@
 # LabelForge and Odoo
 
-There are two ways to use them together.
+There are three ways to use them together.
 
-| | Data from Odoo in LabelForge | Print from Odoo |
-|---|---|---|
-| What it does | You are in LabelForge and pick products, lots or orders from Odoo to print. | You are in Odoo and press **Print label**, or a receipt prints its labels by itself. |
-| Extra app in Odoo | No | Yes, from the folder `odoo/` |
-| Odoo version | 14 to 20 | 20 |
-| Odoo Online | On the Custom plan | No: Odoo Online does not allow extra apps |
-| Odoo.sh or your own server | Yes | Yes |
+| | Data from Odoo in LabelForge | Rules in LabelForge | Print from Odoo |
+|---|---|---|---|
+| What it does | You are in LabelForge and pick products, lots or orders from Odoo to print. | LabelForge watches Odoo and prints by itself, for example when a receipt is done. | You are in Odoo and press **Print label**, or a receipt prints its labels by itself. |
+| Extra app in Odoo | No | No | Yes, from the folder `odoo/` |
+| Odoo version | 14 to 20 | 14 to 20 | 20 |
+| Odoo Online | On the Custom plan | On the Custom plan | No: Odoo Online does not allow extra apps |
+| Odoo.sh or your own server | Yes | Yes | Yes |
 
-Both were tested with Odoo 20.0 Community in a test database. Print from Odoo
+Odoo Online has the API that LabelForge needs only on the Custom plan.
+
+All three were tested with Odoo 20.0 Community in a test database. Older
+versions are reached through Odoo's older API (JSON-RPC); that path is tested
+with a pretend server only, so 14 to 19 are **NOT PROVEN**. Printing by itself
 is **NOT PROVEN** in a live company yet, so try it in a copy of your database
 first.
 
@@ -74,6 +78,42 @@ Open the label under **Inventory > Labels > Labels**.
 - **Write back to Odoo**: serial numbers that LabelForge makes can become the
   lot or serial numbers of the product, or go in a text field. For an open
   manufacturing order they are also filled in as the numbers it produces.
+
+## Rules: print by itself without the app
+
+For an Odoo where you cannot or do not want to install the app. You need only
+the connection: **Settings > Connections**, with the address, database and API
+key. Then, under **Settings > Odoo**, press **Add a rule…** at *Print by itself*.
+
+- **When**: choose a moment, such as *A receipt is done: labels for each
+  product line*, *A delivery is done: one label*, *A manufacturing order is done*, *A
+  lot or serial number is made* or *A product is made*. This fills in the kind
+  of record and the filter. You can also write your own: any kind of record
+  (model) with a filter in Odoo's own form, e.g. `[["state","=","done"]]`.
+- **Label** and **Printer**: a label from the labels folder, and a printer of
+  this computer.
+- **Labels each**: 1, or a field with the number, such as `quantity`.
+- **Fill in**: a value of the label that is called like a field of the record
+  is filled in by itself. For the others, write one line each: name on the
+  label = field in Odoo, e.g. `part = product_id.default_code`. A dot follows
+  a link to another record.
+- **Note it in Odoo**: leaves a line in the history of the record, "LabelForge
+  printed 2 labels...".
+- **Then set**: a field to set when the labels are printed, e.g. a tick box
+  of your own, so that you can see and filter in Odoo what has a label.
+- **Also print what is there now**: without this, only records that come or
+  change after you save are printed.
+
+**Try it** asks Odoo and shows how many records match now, and the values of
+the first one, without printing.
+
+LabelForge looks every 10 seconds, on the computer where the rule is. Each
+record prints once for each rule, also after a restart. A record that was
+being printed when LabelForge stopped is reported and not printed again. Put
+a rule on one computer only: two computers with the same rule both print.
+
+Compared with the app in Odoo: no button in Odoo, no list of print jobs
+there, and serial numbers made by LabelForge are not written back as lots.
 
 ## Good to know
 

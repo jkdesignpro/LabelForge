@@ -13,7 +13,7 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.5
+## What works in 0.6
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
   sheet stock (several labels per page, skip used positions); 17 templates to
@@ -31,7 +31,8 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   offline library of 7,000+ icons, and your own folders of SVG, PNG or JPEG
   files, on this computer or the network. SVG artwork can be recoloured.
 - **Designer**: drag, resize from any side, turn, grid, line-up guides,
-  multi-select, align, space out, group, lock, layers, copy and paste between
+  multi-select (align, space out, or change size, font and colour of all),
+  group, lock, right-click menu, layers, copy and paste between
   labels (and pictures or text from other programs), print conditions,
   anchoring, rulers, zoom, undo/redo, checks for text that does not fit and
   unsaved work kept after a crash.
@@ -53,8 +54,9 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   checks; see [docs/SMS-R1.md](docs/SMS-R1.md).
 - **Odoo**: a *Print label* button in Odoo 20 on products, lots, transfers,
   locations, contacts and manufacturing orders, printing by itself when a
-  transfer or order is done, and printed serial numbers written back; see
-  [docs/ODOO.md](docs/ODOO.md).
+  transfer or order is done, and printed serial numbers written back. Without
+  the app in Odoo, rules in LabelForge print by themselves from any Odoo 14 to
+  20, also Odoo Online on the Custom plan; see [docs/ODOO.md](docs/ODOO.md).
 - **Print station**: a big, simple screen for the people who print. Pick a
   label, scan a record, print. Labels cannot be changed there.
 - **Sharing and automation**: use the printers of another computer, print from
@@ -142,6 +144,7 @@ number and material asked at print time, today's date, a Code 128 serial
 | Alt while dragging | No snapping |
 | Shift while dragging a corner | Keep the proportions (pictures: let go of them) |
 | Ctrl/⌘ mouse wheel | Zoom |
+| Right-click | Menu for the object or the selection |
 
 ## Project layout
 

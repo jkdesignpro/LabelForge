@@ -387,15 +387,20 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await test('Odoo: connect in the settings, print a job, report back', async () => {
-    const calls = [];
+    const calls = [], lots = [{ id: 1, name: 'OLD', ref: false, write_date: '2026-12-01 08:00:00' }];
     const server = require('http').createServer((q, r) => {
       let b = '';
       q.on('data', (d) => { b += d; }).on('end', () => {
         const method = q.url.split('/').pop(), args = JSON.parse(b);
         calls.push([method, args]);
         const jobs = calls.filter((c) => c[0] === 'take').length === 1 ? [{ id: 7, label: 'odoo-tag', printer: 'Odoo test', track: 'sn', records: [{ values: { part: 'X-99' }, copies: 2 }] }] : [];
+        // For the rules: lots, and a new one right after the first look.
+        const ids = (args.domain || []).find((c) => c[0] === 'id');
+        const answer = { take: jobs, search: lots.map((l) => l.id), search_count: lots.length, fields_get: { name: {}, ref: {}, write_date: {} },
+          search_read: lots.filter((l) => !ids || ids[2].includes(l.id)) }[method] ?? true;
+        if (method === 'search') lots.push({ id: 2, name: 'L-NEW', ref: 'Shelf 4', write_date: '2026-12-24 10:00:00' });
         r.setHeader('Content-Type', 'application/json');
-        r.end(JSON.stringify(method === 'take' ? jobs : true));
+        r.end(JSON.stringify(answer));
       });
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -434,6 +439,36 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const n = calls.length;
       await wait(3500);
       assert.equal(calls.length, n, 'it stops asking');
+
+      // Without the app: a rule that prints each new lot.
+      await p.click('[data-rule="-1"]');
+      await p.selectOption('#rulewhen', { label: 'A lot or serial number is made' });
+      assert.deepStrictEqual(await p.evaluate(() => ['name', 'model'].map((k) => document.querySelector(`[data-r=${k}]`).value)), ['Lot or serial number is made', 'stock.lot']);
+      await p.click('#rulesave');
+      assert.equal(await p.textContent('#ruleerr'), 'Choose the label');
+      await p.selectOption('[data-r=label]', 'odoo-tag');
+      await p.selectOption('[data-r=printer]', { index: await p.evaluate(() => [...document.querySelector('[data-r=printer]').options].findIndex((o) => o.value === 'Odoo test')) });
+      await p.click('#ruletry');
+      await p.waitForSelector('#rulecheck .hint:has-text("Not taken from the record: part (prints")');
+      await p.fill('[data-r=fill]', 'part = name\nmaterial = ref');
+      await p.check('[data-r=note]');
+      await p.click('#ruletry');
+      await p.waitForSelector('#rulecheck .ok:has-text("1 record matches now. The newest would print 1 label with:")');
+      assert.match(await p.textContent('#rulecheck table'), /material\s*empty\s*part\s*OLD/);
+      await shot('odoo-rule');
+      await p.click('#rulesave');
+      await p.click('#setsave');
+      await p.waitForSelector('#rulestate .ok:has-text("Watching Odoo")');
+      await p.waitForSelector('#watchlog td:has-text("L-NEW, 1 label printed")');
+      await p.waitForSelector('#watchlog td:has-text("1 records that were already there are not printed")');
+      const note = calls.find((c) => c[0] === 'message_post')[1];
+      assert.deepStrictEqual([note.ids, note.body], [[2], "LabelForge printed 1 label 'odoo-tag' on Bench 3."]);
+      assert.equal(calls.filter((c) => c[0] === 'printed').length, 2);
+      await shot('odoo-rules');
+      await p.click('[data-rule="0"]');
+      await p.click('#ruledel');
+      await p.click('#setsave');
+      await p.waitForFunction(() => !document.querySelector('#rulestate').textContent);
       await p.click('#setdlg menu button[value=cancel]');
     } finally {
       await api('delete_printer', { name: 'Odoo test' });
@@ -518,6 +553,75 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await settle();
     assert.deepStrictEqual(await st('[s.label.model, s.errors.length, s.label.objects.filter((o) => o.kind.cut).length, s.sms.cut, s.sms.ribbons.slice().sort().join()]'), ['sms-r1', 0, 1, true, 'Black,Red,Yellow']);
     await shot('maker-sms');
+  });
+
+  await test('rough edges: undo by the word, sizes, renaming, several at once, right-click', async () => {
+    await template('Machine shop part tag');
+    const at = async (fx, fy) => { const b = await p.locator('#paper').boundingBox(); return { x: b.x + b.width * fx, y: b.y + b.height * fy }; };
+    const title = await at(0.2, 0.15);
+    await p.mouse.click(title.x, title.y);
+    // A word typed is one step back, not one for each letter.
+    await p.click('[data-k="kind.text"]');
+    await p.keyboard.press('End');
+    await p.keyboard.type(' today', { delay: 20 });
+    assert.equal(await st('s.undo.length'), 1);
+    await p.locator('#stage').click({ position: { x: 5, y: 5 } });
+    await p.keyboard.press('Control+z');
+    assert.equal(await st('s.label.objects.find((o) => o.id === "title").kind.text'), 'PART {part}');
+    // A box cannot be inside out, and a label has a size.
+    await p.mouse.click(title.x, title.y);
+    await p.fill('[data-k="w_mm"]', '-5');
+    await p.press('[data-k="w_mm"]', 'Tab');
+    assert.equal(await st('s.label.objects.find((o) => o.id === "title").w_mm'), 0.1);
+    await p.keyboard.press('Control+z');
+    await p.fill('[data-l=width_mm]', '0');
+    await p.press('[data-l=width_mm]', 'Tab');
+    assert.deepStrictEqual([await st('s.label.width_mm'), await p.inputValue('[data-l=width_mm]')], [100, '100']);
+    assert.match(await p.textContent('#status'), /between 1 and 5000 mm/);
+    // A variable takes its new name along to where it is used.
+    await p.fill('#vars input >> nth=0', 'partno');
+    await p.press('#vars input >> nth=0', 'Tab');
+    await settle();
+    assert.deepStrictEqual(await st('[s.label.objects.find((o) => o.id === "title").kind.text, s.label.objects.find((o) => o.id === "qr").kind.data, s.warnings.length]'), ['PART {partno}', '{partno};{sn}', 0]);
+    await p.fill('#vars input >> nth=0', 'sn');
+    await p.press('#vars input >> nth=0', 'Tab');
+    assert.equal(await st('s.label.variables[0].name'), 'partno', 'no two variables with one name');
+    // Several objects: one size for all texts, and a lock.
+    await p.keyboard.press('Control+a');
+    await p.fill('#multisize', '7');
+    assert.deepStrictEqual(await st('[...new Set(s.label.objects.filter((o) => o.kind.type === "text").map((o) => o.kind.size_pt))]'), [7]);
+    await p.click('[data-multi=bold]');
+    assert(await st('s.label.objects.filter((o) => o.kind.type === "text").every((o) => o.kind.bold)'));
+    await shot('several');
+    await p.keyboard.press('Control+z');
+    await p.keyboard.press('Control+z');
+    // A check takes you to its object.
+    await p.keyboard.press('Escape');
+    await p.mouse.click(title.x, title.y);
+    await p.fill('[data-k="kind.text"]', 'A very long line of text that cannot fit in this box at all');
+    await p.locator('#stage').click({ position: { x: 5, y: 5 } });
+    await p.click('#checks li.go');
+    assert.equal(await st('s.sel'), 'title');
+    assert.match(await p.textContent('#checks li.go'), /^Text: A very long/);
+    // Right-click.
+    await p.mouse.click(title.x, title.y, { button: 'right' });
+    await p.waitForSelector('#ctxmenu:not([hidden])');
+    await shot('right-click');
+    await p.click('#ctxmenu button:has-text("Duplicate")');
+    assert.equal(await st('s.label.objects.length'), 8);
+    assert(await p.isHidden('#ctxmenu'));
+    await p.mouse.click(title.x, title.y, { button: 'right' });
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#ctxmenu'));
+    // New things fit on a small label, and one object is not "1 objects".
+    await blank();
+    for (const [k, v] of [['width_mm', '8'], ['height_mm', '4']]) { await p.fill(`[data-l=${k}]`, v); await p.press(`[data-l=${k}]`, 'Tab'); }
+    await p.click('[data-add=text]');
+    await settle();
+    assert.deepStrictEqual(await st('[s.warnings.length, s.label.objects[0].w_mm <= 8, s.label.objects[0].kind.size_pt < 12]'), [0, true, true]);
+    assert.match(await p.textContent('#status'), /1 object /);
+    assert((await p.locator('#fontlist option').count()) > 1, 'fonts of this computer');
+    for (const [k, v] of [['width_mm', '100'], ['height_mm', '50']]) { await p.fill(`[data-l=${k}]`, v); await p.press(`[data-l=${k}]`, 'Tab'); }
   });
 
   await test('exports: PNG, PDF, SVG and saving', async () => {

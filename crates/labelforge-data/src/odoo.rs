@@ -7,6 +7,8 @@
 use crate::{Connection, Table};
 use labelforge_core::DataSource;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Fields read when the label does not list any.
@@ -23,7 +25,7 @@ pub fn default_fields(model: &str) -> Vec<&'static str> {
 }
 
 pub fn read(conn: &Connection, src: &DataSource, limit: usize) -> Result<Table, String> {
-    let base = base(conn)?;
+    base(conn)?;
     if src.model.trim().is_empty() {
         return Err("Odoo: choose a model, e.g. product.product".into());
     }
@@ -33,25 +35,73 @@ pub fn read(conn: &Connection, src: &DataSource, limit: usize) -> Result<Table, 
     } else {
         default_fields(model).into_iter().map(String::from).collect()
     };
-    let domain: Value = if src.domain.trim().is_empty() {
-        json!([])
-    } else {
-        serde_json::from_str(&src.domain).map_err(|e| format!("Odoo: domain is not valid JSON: {e}"))?
-    };
-    if !domain.is_array() {
-        return Err("Odoo: domain must be a JSON list, e.g. [[\"default_code\",\"ilike\",\"ABC\"]]".into());
+    let rows = fetch(conn, model, &domain(&src.domain)?, &fields, limit, "").map_err(|e| format!("Odoo: {e}"))?;
+    Ok(Table { columns: fields.clone(), rows: rows.into_iter().map(|mut r| fields.iter().map(|f| r.values.remove(f).unwrap_or_default()).collect()).collect() })
+}
+
+/// A filter as typed: empty, or a JSON list such as `[["state","=","done"]]`.
+pub fn domain(typed: &str) -> Result<Value, String> {
+    if typed.trim().is_empty() {
+        return Ok(json!([]));
     }
-    let agent = agent(60);
-    let new = json2(&agent, base, conn, model, "search_read", &json!({ "domain": domain, "fields": fields, "limit": limit }))
-        .and_then(|v| v.as_array().cloned().ok_or_else(|| "unexpected reply".into()));
-    let records = match new {
-        Ok(r) => r,
-        Err(e2) => match jsonrpc(&agent, base, conn, model, &domain, &fields, limit) {
-            Ok(r) => r,
-            Err(e1) => return Err(format!("Odoo: {e2} (JSON-2 API); {e1} (JSON-RPC API)")),
-        },
-    };
-    Ok(to_table(&fields, &records))
+    let d: Value = serde_json::from_str(typed).map_err(|e| format!("Odoo: the filter is not valid JSON: {e}"))?;
+    if d.is_array() { Ok(d) } else { Err("Odoo: the filter must be a JSON list, e.g. [[\"default_code\",\"ilike\",\"ABC\"]]".into()) }
+}
+
+/// One record: its number and its values as label text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: i64,
+    pub values: HashMap<String, String>,
+}
+
+/// Read records. A field can follow links to other records with dots, such
+/// as `product_id.default_code`; over a list of links the values are joined.
+pub fn fetch(conn: &Connection, model: &str, domain: &Value, fields: &[String], limit: usize, order: &str) -> Result<Vec<Row>, String> {
+    let heads: BTreeSet<&str> = fields.iter().map(|f| f.split('.').next().unwrap_or("")).collect();
+    let mut args = json!({ "domain": domain, "fields": heads });
+    if limit > 0 {
+        args["limit"] = json!(limit);
+    }
+    if !order.is_empty() {
+        args["order"] = json!(order);
+    }
+    let found = kw(conn, model, "search_read", None, args)?;
+    let records = found.as_array().ok_or("unexpected reply")?;
+    let mut rows: Vec<Row> = records.iter().map(|r| Row {
+        id: r["id"].as_i64().unwrap_or(0),
+        values: fields.iter().filter(|f| !f.contains('.')).map(|f| (f.clone(), r.get(f).map(text).unwrap_or_default())).collect(),
+    }).collect();
+    // Fields of linked records, one more request for each link.
+    let mut linked: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for f in fields {
+        if let Some((head, rest)) = f.split_once('.') {
+            linked.entry(head).or_default().push(rest.to_string());
+        }
+    }
+    if linked.is_empty() || rows.is_empty() {
+        return Ok(rows);
+    }
+    let info = kw(conn, model, "fields_get", None, json!({ "allfields": linked.keys().collect::<Vec<_>>(), "attributes": ["relation"] }))?;
+    for (head, rests) in linked {
+        let other = info[head]["relation"].as_str().ok_or_else(|| format!("'{head}' is not a link to another record, so '{head}.{}' cannot be read", rests[0]))?;
+        let ids_of = |r: &Value| -> Vec<i64> {
+            match &r[head] {
+                Value::Array(a) if a.len() == 2 && a[1].is_string() => a[0].as_i64().into_iter().collect(),
+                Value::Array(a) => a.iter().filter_map(Value::as_i64).collect(),
+                v => v.as_i64().into_iter().collect(),
+            }
+        };
+        let all: BTreeSet<i64> = records.iter().flat_map(ids_of).collect();
+        let there: HashMap<i64, Row> = if all.is_empty() { HashMap::new() } else { fetch(conn, other, &json!([["id", "in", all]]), &rests, 0, "")?.into_iter().map(|r| (r.id, r)).collect() };
+        for (row, r) in rows.iter_mut().zip(records) {
+            for rest in &rests {
+                let parts: Vec<&str> = ids_of(r).iter().filter_map(|id| there.get(id)).filter_map(|o| o.values.get(rest)).map(String::as_str).filter(|v| !v.is_empty()).collect();
+                row.values.insert(format!("{head}.{rest}"), parts.join(", "));
+            }
+        }
+    }
+    Ok(rows)
 }
 
 /// Checked address without the last slash.
@@ -104,17 +154,47 @@ fn rpc(agent: &ureq::Agent, base: &str, service: &str, method: &str, args: Value
     Ok(v.get("result").cloned().unwrap_or(Value::Null))
 }
 
-fn jsonrpc(agent: &ureq::Agent, base: &str, c: &Connection, model: &str, domain: &Value, fields: &[String], limit: usize) -> Result<Vec<Value>, String> {
-    if c.database.trim().is_empty() {
-        return Err("database name is needed".into());
+/// Odoos that only have the older API, so that it is not tried twice each time.
+static OLDER: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Call a method with named arguments, on the records `ids` if given. Uses
+/// the JSON-2 API, and the older JSON-RPC API where that does not exist.
+pub fn kw(conn: &Connection, model: &str, method: &str, ids: Option<&[i64]>, named: Value) -> Result<Value, String> {
+    let base = base(conn)?;
+    let agent = agent(60);
+    let older = |set: bool| { let mut o = OLDER.lock().unwrap_or_else(|e| e.into_inner()); if set { o.insert(base.to_string()) } else { o.contains(base) } };
+    let first = if older(false) {
+        "HTTP 404".to_string()
+    } else {
+        let mut all = named.clone();
+        if let Some(ids) = ids {
+            all["ids"] = json!(ids);
+        }
+        match json2(&agent, base, conn, model, method, &all) {
+            // No such address: an Odoo from before the JSON-2 API.
+            Err(e) if e.starts_with("HTTP 404") => e,
+            r => return r,
+        }
+    };
+    if conn.database.trim().is_empty() {
+        return Err(format!("{first} (JSON-2 API); the database name is needed for the older API"));
     }
-    let uid = rpc(agent, base, "common", "authenticate", json!([c.database, c.user, c.secret, {}]))?;
-    if !uid.is_i64() {
-        return Err("login or API key refused".into());
+    let rpc_call = || -> Result<Value, String> {
+        let uid = rpc(&agent, base, "common", "authenticate", json!([conn.database, conn.user, conn.secret, {}]))?;
+        if !uid.is_i64() {
+            return Err("login or API key refused".into());
+        }
+        let args: Vec<Value> = ids.map(|i| json!(i)).into_iter().collect();
+        rpc(&agent, base, "object", "execute_kw", json!([conn.database, uid, conn.secret, model, method, args, named]))
+    };
+    match rpc_call() {
+        Ok(v) => {
+            older(true);
+            Ok(v)
+        }
+        Err(e) if e == "HTTP 404" => Err(first),
+        Err(e) => Err(format!("{first} (JSON-2 API); {e} (JSON-RPC API)")),
     }
-    let r = rpc(agent, base, "object", "execute_kw",
-        json!([c.database, uid, c.secret, model, "search_read", [domain], { "fields": fields, "limit": limit }]))?;
-    r.as_array().cloned().ok_or_else(|| "unexpected reply".into())
 }
 
 /// Odoo values as label text: `false` is empty, a many2one `[id, "name"]`
@@ -132,11 +212,6 @@ fn text(v: &Value) -> String {
         Value::Array(a) => a.iter().map(text).collect::<Vec<_>>().join(","),
         Value::Object(_) => v.to_string(),
     }
-}
-
-fn to_table(fields: &[String], records: &[Value]) -> Table {
-    let rows = records.iter().map(|r| fields.iter().map(|f| r.get(f).map(text).unwrap_or_default()).collect()).collect();
-    Table { columns: fields.to_vec(), rows }
 }
 
 #[cfg(test)]
@@ -211,7 +286,7 @@ pub(crate) mod tests {
             match p["method"].as_str().unwrap() {
                 "authenticate" => (200, json!({"jsonrpc": "2.0", "id": 1, "result": 2})),
                 "execute_kw" => {
-                    assert_eq!(p["args"][3], "stock.lot");
+                    assert_eq!((&p["args"][3], &p["args"][4], &p["args"][5], &p["args"][6]["limit"]), (&json!("stock.lot"), &json!("search_read"), &json!([]), &json!(10)));
                     (200, json!({"jsonrpc": "2.0", "id": 1, "result": [
                         {"id": 1, "name": "LOT-0042", "product_id": [7, "[10098101] Pin 4mm"], "expiration_date": false}]}))
                 }
@@ -220,6 +295,31 @@ pub(crate) mod tests {
         });
         let t = read(&conn(url), &src("stock.lot"), 10).unwrap();
         assert_eq!(t.rows, vec![vec!["LOT-0042", "[10098101] Pin 4mm", ""]]);
+    }
+
+    #[test]
+    fn follows_links() {
+        let url = mock(|path, b| match path {
+            "/json/2/stock.lot/search_read" => {
+                assert!(b["fields"] == json!(["name", "product_id", "quant_ids"]) || b["fields"] == json!(["name"]));
+                (200, json!([{"id": 1, "name": "L1", "product_id": [7, "Pin"], "quant_ids": [3, 4]}, {"id": 2, "name": "L2", "product_id": false, "quant_ids": []}]))
+            }
+            "/json/2/stock.lot/fields_get" => (200, json!({"product_id": {"relation": "product.product"}, "quant_ids": {"relation": "stock.quant"}})),
+            "/json/2/product.product/search_read" => {
+                assert_eq!((&b["domain"], &b["fields"]), (&json!([["id", "in", [7]]]), &json!(["categ_id", "default_code"])));
+                (200, json!([{"id": 7, "default_code": "10098101", "categ_id": [5, "All"]}]))
+            }
+            "/json/2/product.product/fields_get" => (200, json!({"categ_id": {"relation": "product.category"}})),
+            "/json/2/product.category/search_read" => (200, json!([{"id": 5, "name": "Pins"}])),
+            "/json/2/stock.quant/search_read" => (200, json!([{"id": 3, "quantity": 2.0}, {"id": 4, "quantity": 5.5}])),
+            p => panic!("{p}"),
+        });
+        let fields: Vec<String> = ["name", "product_id.default_code", "product_id.categ_id.name", "quant_ids.quantity"].map(String::from).into();
+        let t = read(&conn(url.clone()), &DataSource { fields: fields.clone(), ..src("stock.lot") }, 10).unwrap();
+        assert_eq!(t.columns, fields);
+        assert_eq!(t.rows, vec![vec!["L1", "10098101", "Pins", "2, 5.5"], vec!["L2", "", "", ""]]);
+        let e = read(&conn(url), &DataSource { fields: vec!["name.x".into()], ..src("stock.lot") }, 10).unwrap_err();
+        assert!(e.contains("'name' is not a link"), "{e}");
     }
 
     #[test]
@@ -232,7 +332,7 @@ pub(crate) mod tests {
             }
         });
         let e = read(&conn(url), &src("product.product"), 10).unwrap_err();
-        assert!(e.contains("Invalid apikey") && e.contains("refused"), "{e}");
+        assert_eq!(e, "Odoo: HTTP 401: Invalid apikey");
         assert!(read(&conn("ftp://x".into()), &src("x"), 1).is_err());
         assert!(read(&conn("https://x".into()), &DataSource { domain: "{".into(), ..src("x") }, 1).is_err());
     }
