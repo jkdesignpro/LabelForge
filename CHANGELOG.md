@@ -2,6 +2,35 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.11.0] - 2026-12-24
+
+Print from a phone or a browser.
+
+### Added
+- **A page for phones, tablets and other computers**: with *Share printers*
+  on, LabelForge serves a page at its own address. It lists the forms and
+  labels of the labels folder, asks their questions, shows a picture of the
+  label, and prints on the printers of the computer. Nothing is installed on
+  the phone. See docs/PHONE.md.
+- The page asks for the access key once. *Settings > Sharing and automation*
+  shows the address of the page and a **QR code** that opens it on a phone
+  with the key filled in.
+- Forms work on the page as in the print station, with big buttons, tick
+  boxes, dates and a **Weigh** button that reads the scale of the computer.
+- A name typed on the phone is written in the print history, for example
+  `Jacob (phone or browser)`.
+- Requests for programs: `/api/forms`, `/api/screen`, `/api/screen/preview`,
+  `/api/screen/print`, `/api/weigh`.
+
+### Changed
+- When an answer of a form is missing, the picture of its labels no longer
+  repeats the same complaint for each label.
+- The pictures of a form's labels are named without their folder.
+
+### Not in this version
+- Labels that take their values from a data source cannot be printed from
+  the page yet. The traffic is not encrypted: for a network you trust only.
+
 ## [0.10.0] - 2026-12-24
 
 Weighing scales, and print screens of your own.

@@ -46,6 +46,13 @@ prints, and forms: answers checked and made ready, which labels print and how
 many, nothing printed when one label of a form cannot print. Not tried: a
 real scale.
 
+0.11 adds: the page for phones and browsers: it is served without the key
+and holds none, every other request is refused without the key, a label on
+its own comes as a form of its questions, pictures and mistakes before
+printing, the name of the person in the history. Not tried: a real phone on
+a real Wi-Fi network (the interface test uses a browser set to the size of a
+phone, on the same computer).
+
 ### The Windows parts on Linux
 
 With `mingw-w64` and `wine` the Windows printing code runs without Windows
@@ -65,7 +72,7 @@ PDF" when it is installed.
 `tools/ui-test.cjs` uses the whole interface in a real browser: templates,
 moving and resizing, copy and paste, layers, symbols, SMS-R1 labels, printer
 setup, printing a range to a pretend printer, history and reprint, data, the
-print station, Odoo jobs and rules, scales, forms, the label makers, undo, renaming,
+print station, Odoo jobs and rules, scales, forms, the page for phones, the label makers, undo, renaming,
 right-click, versions and approval, logging in with each role, tables and
 lists, sides and batches, a PDF made by the browser as a picture, exports and
 recovery after a crash. `LF_ONLY=makers` runs only the tests with that word in

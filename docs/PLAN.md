@@ -103,7 +103,8 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Print queue: jobs wait for their printer, backup printer, email alerts (0.9).
 - ✅ Batches with header and end labels, cut after each batch (0.8).
 - ✅ Weighing scales, and forms: print screens of your own that print one or more labels (0.10).
-- 💭 Store artwork in the printer.
+- ✅ Printing from a phone or a browser, through a page that LabelForge serves (0.11).
+- 💭 Store artwork in the printer; records of a data source on the phone page.
 
 ## Releases
 
@@ -119,8 +120,9 @@ Status: ✅ done, 🔜 planned, 💭 later.
 | 0.8 ✅ | Batches with header and end labels, labels with two sides. |
 | 0.9 ✅ | Print queue, backup printer, email alerts. |
 | 0.10 ✅ | Weighing scales and forms. |
-| 0.11 | Printing from a phone or browser; fixes from the first Godex and SMS-R1 prints. |
-| Later | SATO and Honeywell languages. |
+| 0.11 ✅ | Printing from a phone or browser. |
+| 0.12 | SATO and Honeywell languages; fixes from the first Godex and SMS-R1 prints. |
+| Later | Records of a data source on the phone page; store artwork in the printer. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 
 Every change goes in [CHANGELOG.md](../CHANGELOG.md) and ships with a version number.

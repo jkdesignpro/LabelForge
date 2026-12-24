@@ -854,6 +854,97 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     refused();
   });
 
+  await test('phone or browser: the page of the sharing computer prints a label and a form', async () => {
+    const free = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
+    await api('save_settings', { settings: { ...(await api('get_settings')), labels_dir: path.join(tmp, 'labels'), share: true, share_port: free } });
+    await blank();
+    await p.click('[data-add=text]');
+    await settle();
+    const base = await st('s.label');
+    const q = (name, prompt, rules = {}) => ({ name, source: 'prompt', prompt, default: '', rules });
+    await api('write_label', { path: path.join(tmp, 'labels/Phone/Bin label.lfl'), label: { ...base, name: 'Bin label', objects: [{ ...base.objects[0], kind: { ...base.objects[0].kind, text: 'BIN {bin} {size}' } }], variables: [q('bin', 'Bin number', { required: true }), q('size', 'Size', { options: ['Small', 'Large'] })] } });
+    await api('write_form', { path: '', form: { name: 'Bins by the row', note: 'One label for each bin of the row.', ask_quantity: false, labels: [{ label: 'Bin label', copies: 'bins' }],
+      fields: [{ name: 'bin', caption: 'Row', kind: 'text', upper: true, required: true }, { name: 'bins', caption: 'Bins in the row', kind: 'number', default: '4', min: '1', max: '20' }, { name: 'size', caption: 'Size', kind: 'buttons', options: ['Small', 'Large'], default: 'Small' }] } });
+
+    // Settings show the address and, for the phone's camera, a QR code with the key.
+    await p.click('[data-act=settings]');
+    await p.waitForSelector('#phoneurl');
+    const url = await p.inputValue('#phoneurl');
+    assert.match(url, new RegExp(`^http://[0-9.]+:${free}/$`));
+    await p.click('#phoneqr');
+    await p.waitForSelector('#phoneqrbox svg');
+    await shot('phone-settings');
+    await p.click('#setdlg menu button[value=cancel]');
+    const key = (await api('share_status')).key;
+
+    const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const m = await phone.newPage();
+    m.setDefaultTimeout(8000);
+    const wrong = [];
+    m.on('pageerror', (e) => wrong.push(e.stack));
+    m.on('console', (c) => { if (c.type() === 'error' && !/status of 4\d\d/.test(c.text())) wrong.push(c.text()); });
+    const mshot = async (n) => { if (shots) { await wait(300); await m.screenshot({ path: path.join(shots, n + '.png') }); } };
+    try {
+      // Without the key: asked for it, and a wrong one is refused.
+      await m.goto(`http://127.0.0.1:${free}/`);
+      await m.fill('#key', 'not-the-key');
+      await m.fill('#who', 'Jacob');
+      await m.click('#keyform button');
+      await m.waitForSelector('#msg.err:has-text("That access key is not right.")');
+      // The link of the QR code: in at once, and the key is gone from the address.
+      await m.goto(`http://127.0.0.1:${free}/#key=${encodeURIComponent(key)}`);
+      await m.waitForSelector('#list [data-form]');
+      assert.equal(m.url(), `http://127.0.0.1:${free}/`);
+      assert.deepEqual(await m.$$eval('#list h4', (l) => l.map((h) => h.textContent)).then((l) => l.slice(0, 1)), ['Forms']);
+      await m.fill('#find', 'bin');
+      assert.deepEqual(await m.$$eval('#list button', (l) => l.map((b) => b.textContent)), ['Bins by the row', 'Bin label']);
+      await mshot('phone-list');
+
+      // A label on its own: its questions, a picture, print.
+      await m.click('#list [data-label="Phone/Bin label"]');
+      await m.waitForSelector('#job [data-f=bin]');
+      await m.waitForFunction(() => document.querySelector('#go').disabled);
+      await m.fill('#job [data-f=bin]', 'A-12');
+      await m.selectOption('#job [data-f=size]', 'Large');
+      await m.click('#job [data-q="1"]');
+      await m.selectOption('#printer', 'Shop Godex');
+      await m.waitForFunction(() => document.querySelector('#prev figcaption')?.textContent === '2 × Bin label' && document.querySelector('#prev').textContent.includes('BIN A-12 Large') && !document.querySelector('#go').disabled);
+      await m.click('#go');
+      await m.waitForSelector('#msg.ok:has-text("Printed 2 labels")', { timeout: 15000 });
+      let h = (await api('print_history'))[0];
+      assert.deepEqual([h.label, h.count, h.first.bin, h.first.size, h.by, h.printer], ['Bin label', 2, 'A-12', 'Large', 'Jacob (phone or browser)', 'Shop Godex']);
+      assert.equal(await m.inputValue('#job [data-f=bin]'), '');
+
+      // A form: big buttons, the number of labels from a field, checked on the computer.
+      await m.click('#back');
+      await m.click('#list [data-form="Bins by the row"]');
+      await m.waitForSelector('#job [data-f=bin]');
+      assert.equal(await m.isVisible('#qty'), false);
+      await m.fill('#job [data-f=bin]', 'c');
+      await m.tap('#job [data-choice=Large]');
+      await m.fill('#job [data-f=bins]', '40');
+      await m.waitForSelector('#msg.err:has-text("Bins in the row must be at most 20")');
+      assert(await m.isDisabled('#go'));
+      await m.fill('#job [data-f=bins]', '3');
+      await m.waitForFunction(() => document.querySelector('#prev figcaption')?.textContent === '3 × Bin label' && document.querySelector('#prev').textContent.includes('BIN C Large') && !document.querySelector('#go').disabled);
+      await mshot('phone-form');
+      await m.click('#go');
+      await m.waitForSelector('#msg.ok:has-text("Printed 3 labels")', { timeout: 15000 });
+      h = (await api('print_history'))[0];
+      assert.deepEqual([h.count, h.first.bin, h.first.size], [3, 'C', 'Large']);
+      await mshot('phone-printed');
+
+      // A new key on the computer: the phone must ask again.
+      await api('new_share_key');
+      await m.click('#back');
+      await m.waitForSelector('#msg.err:has-text("That access key is not right.")');
+      assert.deepEqual(wrong, []);
+    } catch (e) { await m.screenshot({ path: path.join(tmp, 'fail-phone.png') }); console.log(`      phone: ${path.join(tmp, 'fail-phone.png')} ${await m.textContent('#msg')} | ${await m.textContent('#prev').catch(() => '')}`); throw e; } finally { await phone.close(); }
+    await api('save_settings', { settings: { ...(await api('get_settings')), share: false } });
+    await api('delete_form', { path: path.join(tmp, 'labels/Bins by the row.lff') });
+    refused();
+  });
+
   await test('makers: every one makes a label without a problem', async () => {
     await blank();
     await p.selectOption('[data-l=model]', '');

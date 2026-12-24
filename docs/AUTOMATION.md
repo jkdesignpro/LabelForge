@@ -52,6 +52,7 @@ curl http://192.168.1.20:9180/api/print \
 | `GET /api/printers` | Shared printers |
 | `GET /api/labels` | Labels in the labels folder |
 | `POST /api/print` | Print one label file (below) |
+| `GET /` | The page for phones and browsers, see [PHONE.md](PHONE.md). It lists more requests, for forms and scales |
 
 Fields of a print request:
 

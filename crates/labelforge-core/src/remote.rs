@@ -177,18 +177,71 @@ fn answer(mut s: TcpStream, offer: &dyn Fn() -> Offer) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(30)))?;
     s.set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut r = BufReader::new(s.try_clone()?);
-    let (status, body) = match read_request(&mut r, offer) {
-        Ok(v) => ("200 OK", v),
-        Err((status, e)) => (status, json!({ "error": e })),
+    let (status, kind, body) = match read_request(&mut r, offer) {
+        Ok(Reply::Page) => ("200 OK", PAGE_HEAD, PAGE.to_string()),
+        Ok(Reply::Json(v)) => ("200 OK", "application/json", v.to_string()),
+        Err((status, e)) => (status, "application/json", json!({ "error": e }).to_string()),
     };
-    let body = body.to_string();
-    write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+    write!(s, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}", body.len())?;
     s.flush()
 }
 
 type Refusal = (&'static str, String);
 
-fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Value, Refusal> {
+enum Reply {
+    Json(Value),
+    /// The page for phones and browsers.
+    Page,
+}
+
+/// The page that prints from a phone or a browser. It holds no secrets: it
+/// asks for the access key and sends it with every request, like any other
+/// program.
+const PAGE: &str = include_str!("phone.html");
+/// The page may run its own script and nothing from elsewhere, and no other
+/// site may show it in a frame.
+const PAGE_HEAD: &str = "text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer";
+
+/// What the page asks for: a form by name, or a label on its own.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Screen {
+    form: String,
+    label: String,
+    values: HashMap<String, String>,
+    quantity: u32,
+    printer: String,
+    /// The name the person gave, for the print history.
+    by: String,
+}
+
+impl Screen {
+    fn read(body: &[u8]) -> Result<Screen, Refusal> {
+        serde_json::from_slice(body).map_err(|e| ("400 Bad Request", format!("Not a request for a label or a form: {e}")))
+    }
+    fn form(&self, offer: &Offer) -> Result<crate::form::Form, Refusal> {
+        let f = if self.form.trim().is_empty() { crate::form::of_label(offer, &self.label) } else { crate::form::named(offer, &self.form) };
+        let f = f.map_err(|e| ("422 Unprocessable Content", e))?;
+        match f.mistakes().first() {
+            Some(m) => Err(("422 Unprocessable Content", format!("This form cannot be used yet. {m}"))),
+            None => Ok(f),
+        }
+    }
+    fn by(&self) -> String {
+        let who: String = self.by.chars().filter(|c| !c.is_control()).take(40).collect();
+        if who.trim().is_empty() { "Phone or browser".into() } else { format!("{} (phone or browser)", who.trim()) }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WeighNow {
+    scale: String,
+    unit: String,
+    decimals: Option<u32>,
+}
+
+fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Reply, Refusal> {
     let bad = |e: &str| ("400 Bad Request", e.to_string());
     let mut head = r.take(32 * 1024);
     let mut line = String::new();
@@ -212,6 +265,9 @@ fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Value
             }
         }
     }
+    if method == "GET" && matches!(path.as_str(), "/" | "/index.html") {
+        return Ok(Reply::Page);
+    }
     let offer = offer();
     // The key comes first: nothing else is answered, or read, without it.
     if offer.key.is_empty() || !same(&key, &offer.key) {
@@ -227,9 +283,11 @@ fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Value
     if body.len() != len {
         return Err(bad("Incomplete request"));
     }
-    let out = |v| serde_json::to_value(v).map_err(|e| ("500 Internal Server Error", e.to_string()));
+    fn out(v: impl Serialize) -> Result<Value, Refusal> {
+        serde_json::to_value(v).map_err(|e| ("500 Internal Server Error", e.to_string()))
+    }
     let failed = |e: String| ("422 Unprocessable Content", e);
-    match (method.as_str(), path.as_str()) {
+    let answer: Result<Value, Refusal> = match (method.as_str(), path.as_str()) {
         ("GET", "/api/status") => Ok(json!({ "app": "LabelForge", "version": env!("CARGO_PKG_VERSION") })),
         ("GET", "/api/printers") => Ok(offer.printers.iter().filter(|p| p.connection != "remote").map(|p| json!({ "name": p.name, "dpi": p.dpi, "model": p.model, "language": p.language })).collect()),
         ("GET", "/api/labels") => {
@@ -251,8 +309,30 @@ fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Value
             let _one = PRINTING.lock().unwrap_or_else(|e| e.into_inner());
             out(crate::queue::print(&offer.route(), &DirectRequest { run: j.run, printer }, "", "").map_err(failed)?)
         }
+        // For the page: a form, or a label on its own, as a screen to fill in.
+        ("GET", "/api/forms") => {
+            let items = offer.labels_dir.as_ref().map(|d| crate::form::list(d)).transpose().map_err(failed)?.unwrap_or_default();
+            Ok(items.iter().map(|i| json!({ "name": i.name, "folder": i.group })).collect())
+        }
+        ("POST", "/api/screen") => out(Screen::read(&body)?.form(&offer)?),
+        ("POST", "/api/screen/preview") => {
+            let q = Screen::read(&body)?;
+            out(crate::form::preview(&offer, &q.form(&offer)?, &q.values, q.quantity))
+        }
+        ("POST", "/api/screen/print") => {
+            let q = Screen::read(&body)?;
+            out(crate::form::print(&offer, &q.form(&offer)?, &q.values, q.quantity, &q.printer, &q.by()).map_err(failed)?)
+        }
+        ("POST", "/api/weigh") => {
+            let w: WeighNow = serde_json::from_slice(&body).map_err(|e| bad(&format!("Not a request to weigh: {e}")))?;
+            let route = offer.route();
+            let weigh = route.weigh.as_ref().ok_or_else(|| failed("No scale is set up on this computer (Settings > Scales)".into()))?;
+            let text = weigh(&w.scale).and_then(|r| r.text(&w.unit, w.decimals.map_or(-1, |d| d as i32))).map_err(failed)?;
+            Ok(json!({ "text": text }))
+        }
         _ => Err(("404 Not Found", "Unknown request".into())),
-    }
+    };
+    answer.map(Reply::Json)
 }
 
 /// Compare without giving away how much of the key was right.
@@ -376,6 +456,91 @@ mod tests {
         drop(server);
         std::thread::sleep(Duration::from_millis(100));
         assert!(printers(&Printer { port, ..far }).unwrap_err().contains("Cannot reach"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A browser: the status line, the headers and the body of the answer.
+    fn browse(port: u16, method: &str, path: &str, key: &str, body: &str) -> (String, String, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        let mut all = String::new();
+        s.read_to_string(&mut all).unwrap();
+        let (head, body) = all.split_once("\r\n\r\n").unwrap();
+        let (status, headers) = head.split_once("\r\n").unwrap();
+        (status.to_string(), headers.to_string(), body.to_string())
+    }
+
+    #[test]
+    fn a_phone_or_browser_prints_labels_and_forms() {
+        use crate::form::{Field, Form, Part};
+        let dir = std::env::temp_dir().join(format!("lf-phone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("labels/Stores")).unwrap();
+        let prompt = |name: &str, required| crate::Variable { name: name.into(), source: crate::VarSource::Prompt { prompt: "Part number".into(), default: String::new(), rules: crate::model::InputRules { required, options: if required { vec![] } else { vec!["OK".into(), "Hold".into()] }, ..Default::default() } } };
+        let tag = crate::Label { name: "Part tag".into(), variables: vec![prompt("part", true), prompt("result", false)], ..Default::default() };
+        std::fs::write(dir.join("labels/Stores/Part tag.lfl"), tag.to_json()).unwrap();
+        let listed = crate::Label { name: "From a list".into(), data_source: Some(crate::DataSource { kind: "csv".into(), ..Default::default() }), ..Default::default() };
+        std::fs::write(dir.join("labels/From a list.lfl"), listed.to_json()).unwrap();
+        let form = Form {
+            name: "Goods in".into(),
+            labels: vec![Part { label: "Part tag".into(), copies: "2".into(), ..Default::default() }],
+            fields: vec![Field { name: "part".into(), caption: "Part".into(), upper: true, required: true, ..Default::default() }],
+            ..Default::default()
+        };
+        std::fs::write(dir.join("labels/Goods in.lff"), form.to_json()).unwrap();
+        std::fs::write(dir.join("labels/Unfinished.lff"), Form { name: "Unfinished".into(), ..Default::default() }.to_json()).unwrap();
+
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let raw = Printer { name: "Godex".into(), host: "127.0.0.1".into(), port: l.local_addr().unwrap().port(), dpi: 203, ..Default::default() };
+        std::thread::spawn(move || l.incoming().flatten().for_each(|mut c| { let _ = c.read_to_end(&mut Vec::new()); }));
+        let key = new_key().unwrap();
+        let offer = Offer { key: key.clone(), printers: vec![raw], history_dir: dir.join("history"), counter_dir: dir.join("counters"), labels_dir: Some(dir.join("labels")), ..Default::default() };
+        let server = serve("127.0.0.1:0", move || offer.clone()).unwrap();
+        let get = |path: &str| browse(server.port, "GET", path, &key, "");
+        let post = |path: &str, body: Value| { let (status, _, text) = browse(server.port, "POST", path, &key, &body.to_string()); (status, serde_json::from_str::<Value>(&text).unwrap()) };
+
+        // The page itself needs no key and has none in it; everything else does.
+        let (status, headers, page) = browse(server.port, "GET", "/", "", "");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains("text/html") && headers.contains("frame-ancestors 'none'") && headers.contains("no-store"), "{headers}");
+        assert!(page.starts_with("<!doctype html>") && page.contains("<title>LabelForge</title>") && !page.contains(&key));
+        for path in ["/api/forms", "/api/labels", "/phone.html", "/../labels/Goods%20in.lff"] {
+            assert_eq!(browse(server.port, "GET", path, "", "").0, "HTTP/1.1 401 Unauthorized", "{path}");
+        }
+        assert_eq!(browse(server.port, "POST", "/api/screen/print", "wrong", "{}").0, "HTTP/1.1 401 Unauthorized");
+
+        // What there is to print.
+        assert_eq!(serde_json::from_str::<Value>(&get("/api/forms").2).unwrap(), json!([{ "name": "Goods in", "folder": "" }, { "name": "Unfinished", "folder": "" }]));
+        // A label on its own comes as a form of its questions.
+        let (status, screen) = post("/api/screen", json!({ "label": "part tag" }));
+        assert_eq!(status, "HTTP/1.1 200 OK", "{screen}");
+        assert_eq!((screen["name"].as_str(), screen["labels"][0]["label"].as_str(), screen["ask_quantity"].as_bool()), (Some("Part tag"), Some("Stores/Part tag"), Some(true)));
+        assert_eq!(screen["fields"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), f["kind"].as_str().unwrap(), f["required"].as_bool().unwrap())).collect::<Vec<_>>(), [("part", "text", true), ("result", "list", false)]);
+        assert_eq!(post("/api/screen", json!({ "form": "goods in" })).1["fields"][0]["caption"], "Part");
+        for (ask, why) in [(json!({ "label": "From a list" }), "data source"), (json!({ "form": "Unfinished" }), "cannot be used yet"), (json!({ "form": "../Goods in" }), "no form called"), (json!({}), "Say which label")] {
+            let (status, answer) = post("/api/screen", ask);
+            assert!(status.contains("422") && answer["error"].as_str().unwrap().contains(why), "{answer}");
+        }
+
+        // The picture, and what is wrong, before anything prints.
+        let (_, shown) = post("/api/screen/preview", json!({ "form": "Goods in", "values": { "part": "ab-1" } }));
+        assert_eq!((shown[0]["label"].as_str(), shown[0]["copies"].as_u64(), shown[0]["errors"].as_array().map(Vec::len)), (Some("Part tag"), Some(2), Some(0)));
+        assert!(shown[0]["svg"].as_str().unwrap().starts_with("<svg"));
+        assert_eq!(post("/api/screen/preview", json!({ "label": "Part tag", "quantity": 3 })).1[0]["errors"], json!(["Part number is required"]));
+
+        // Printing, with the name the person gave in the history.
+        let (status, done) = post("/api/screen/print", json!({ "form": "Goods in", "values": { "part": "ab-1" }, "printer": "Godex", "by": " Jacob\n" }));
+        assert_eq!(status, "HTTP/1.1 200 OK", "{done}");
+        assert_eq!((done["text"].as_str(), done["records"][0]["first"]["part"].as_str(), done["records"][0]["by"].as_str()), (Some("Printed 2 labels"), Some("AB-1"), Some("Jacob (phone or browser)")));
+        let (_, done) = post("/api/screen/print", json!({ "label": "Stores/Part tag", "values": { "part": "x", "result": "Hold" }, "quantity": 3 }));
+        assert_eq!((done["text"].as_str(), done["records"][0]["last"]["result"].as_str(), done["records"][0]["by"].as_str()), (Some("Printed 3 labels"), Some("Hold"), Some("Phone or browser")));
+        for (ask, why) in [(json!({ "label": "Part tag" }), "Part number is required"), (json!({ "label": "Part tag", "values": { "part": "x", "result": "Maybe" } }), "not one of the choices"), (json!({ "label": "Part tag", "values": { "part": "x" }, "printer": "Zebra" }), "no printer called")] {
+            let (status, answer) = post("/api/screen/print", ask);
+            assert!(status.contains("422") && answer["error"].as_str().unwrap().contains(why), "{answer}");
+        }
+        assert_eq!(api::read_history(&dir.join("history"), 10).len(), 2);
+        // No scale on this computer.
+        assert_eq!(post("/api/weigh", json!({ "scale": "*" })).1["error"], "No scale is set up on this computer (Settings > Scales)");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

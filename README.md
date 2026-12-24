@@ -13,7 +13,7 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.10
+## What works in 0.11
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
   sheet stock (several labels per page, skip used positions); 20 templates to
@@ -70,6 +70,9 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 - **Forms**: build your own print screen for the print station, with fields,
   pick lists, big buttons, tick boxes, dates and weights, that prints one or
   more labels with the answers; see [docs/FORMS.md](docs/FORMS.md).
+- **Phone or browser**: a page served by LabelForge prints the labels and
+  forms from a phone, a tablet or another computer on the same network, with
+  nothing to install; see [docs/PHONE.md](docs/PHONE.md).
 - **Scales**: a weight from a scale on the network or a serial port goes
   onto the label, with a Weigh button or by itself when the label prints;
   see [docs/SCALES.md](docs/SCALES.md).
@@ -85,7 +88,7 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 **NOT PROVEN** on real hardware or servers yet: the Rebo SMS-R1, EZPL, TSPL,
 cutter/peel modes, RFID, Godex printers through ZPL emulation, printing both
 sides through a printer driver, asking a printer if it is ready before a job,
-email alerts against a real mail server, weighing scales, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
+email alerts against a real mail server, weighing scales, the page for phones on a real phone, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
 
 ## Install
 
@@ -178,7 +181,7 @@ number and material asked at print time, today's date, a Code 128 serial
 | `tools` | Barcode and interface tests, icon library builder. |
 | `odoo` | The two Odoo apps: labels, and labels for manufacturing. |
 | `examples` | Example labels. |
-| `docs` | Plan/roadmap, makers, Odoo, SMS-R1, scales, forms, automation and testing notes. |
+| `docs` | Plan/roadmap, makers, Odoo, SMS-R1, scales, forms, phone printing, automation and testing notes. |
 
 ## Testing
 

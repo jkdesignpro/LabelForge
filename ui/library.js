@@ -323,7 +323,20 @@ function renderSettings() {
 async function renderShare() {
   const s = await call('share_status');
   $('#sharestate').innerHTML = s.error ? `<p class="err">${esc(s.error)}</p>`
-    : s.running ? `<label>Address <input readonly value="${esc(s.address || 'this computer')}  port ${s.port}"></label><label>Access key <span class="row"><input readonly value="${esc(s.key)}"><button type="button" class="small" id="newkey">New key</button></span></label>` : '';
+    : s.running ? `<label>Address <input readonly value="${esc(s.address || 'this computer')}  port ${s.port}"></label><label>Access key <span class="row"><input readonly value="${esc(s.key)}"><button type="button" class="small" id="newkey">New key</button></span></label>
+      <label>Phone or browser <span class="row"><input readonly id="phoneurl" value="http://${esc(s.address || 'address-of-this-computer')}:${s.port}/">${s.key && s.address ? '<button type="button" class="small" id="phoneqr">QR code</button>' : ''}</span></label>
+      <p class="hint">Open this address on a phone, a tablet or another computer on the same network. The page prints the labels and forms of the labels folder on the printers of this computer, and asks for the access key once.</p><div id="phoneqrbox"></div>` : '';
+  if ($('#phoneqr')) $('#phoneqr').onclick = async () => {
+    const box = $('#phoneqrbox');
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    // The key goes after the #: browsers keep that part to themselves.
+    const data = `${$('#phoneurl').value}#key=${encodeURIComponent(s.key)}`;
+    const qr = { id: 'qr', name: '', x_mm: 3, y_mm: 3, w_mm: 44, h_mm: 44, rotation: 0, locked: false, kind: { type: 'barcode', symbology: 'qr', data, show_text: false, text_size_pt: 8, qr_ecc: '', columns: 0, maxi_mode: 0, maxi_primary: '', quiet_zone: false, color: '#000000' } };
+    try {
+      const r = await call('render', { req: { label: { ...blankLabel(), width_mm: 50, height_mm: 50, corner_radius_mm: 0, objects: [qr] }, inputs: {}, index: 0, outline: false, counters: {}, record: {} } });
+      box.innerHTML = `${r.svg}<p class="hint">Scan it with the camera of the phone: the page opens ready to print. The code holds the access key, so do not leave it on the screen or print it for everyone.</p>`;
+    } catch (e) { box.innerHTML = `<p class="err">${esc(why(e))}</p>`; }
+  };
   if ($('#newkey')) $('#newkey').onclick = async () => { if (await ask('Make a new key? Every computer that uses the old key must get the new one.')) { await call('new_share_key'); renderShare(); } };
   renderLog(s);
 }

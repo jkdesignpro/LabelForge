@@ -286,6 +286,54 @@ pub fn list(dir: &Path) -> Result<Vec<crate::library::Item>, String> {
     crate::library::list(dir, &["lff"])
 }
 
+/// The form with this name in the labels folder, with or without its
+/// sub-folder.
+pub fn named(offer: &Offer, name: &str) -> Result<Form, String> {
+    let dir = offer.labels_dir.as_ref().ok_or("No labels folder is set in Settings")?;
+    let want = name.trim().trim_end_matches(".lff");
+    let full = |i: &crate::library::Item| if i.group.is_empty() { i.name.clone() } else { format!("{}/{}", i.group, i.name) };
+    let items = list(dir)?;
+    let hits: Vec<_> = items.iter().filter(|i| full(i).eq_ignore_ascii_case(want)).collect();
+    let hits = if hits.is_empty() { items.iter().filter(|i| i.name.eq_ignore_ascii_case(want)).collect() } else { hits };
+    match hits[..] {
+        [i] => read(Path::new(&i.path)),
+        [] => Err(format!("There is no form called '{want}' in the labels folder")),
+        _ => Err(format!("Several forms are called '{want}'. Add the folder, for example '{}'", full(hits[0]))),
+    }
+}
+
+/// A label on its own as a form: its questions, and how many. For screens
+/// that only know forms (the page for phones and browsers).
+pub fn of_label(offer: &Offer, name: &str) -> Result<Form, String> {
+    let item = remote::label_file(offer, name)?;
+    let (label, _) = crate::versions::for_print(offer.labels_dir.as_deref(), Path::new(&item.path), offer.approval)?;
+    if label.data_source.as_ref().is_some_and(|d| !d.kind.is_empty()) {
+        return Err(format!("'{}' takes its values from a data source. Print it at the computer: records cannot be chosen here yet", item.name));
+    }
+    let fields = label
+        .variables
+        .iter()
+        .filter_map(|v| match &v.source {
+            crate::VarSource::Prompt { prompt, default, rules } => Some(Field {
+                name: v.name.clone(),
+                caption: prompt.clone(),
+                kind: if !rules.scale.is_empty() { "weight" } else if !rules.options.is_empty() { "list" } else { "text" }.into(),
+                options: rules.options.clone(),
+                default: default.clone(),
+                required: rules.required,
+                keep: rules.remember,
+                scale: rules.scale.clone(),
+                unit: rules.scale_unit.clone(),
+                decimals: rules.scale_decimals,
+                ..Default::default()
+            }),
+            _ => None,
+        })
+        .collect();
+    let full = if item.group.is_empty() { item.name.clone() } else { format!("{}/{}", item.group, item.name) };
+    Ok(Form { schema: SCHEMA_VERSION, name: item.name.clone(), labels: vec![Part { label: full, ..Default::default() }], fields, columns: 1, ask_quantity: true, ..Default::default() })
+}
+
 pub fn read(path: &Path) -> Result<Form, String> {
     Form::from_json(&std::fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?)
 }
@@ -318,16 +366,20 @@ pub fn preview(offer: &Offer, form: &Form, given: &HashMap<String, String>, quan
             form.labels.iter().filter(|p| !p.label.trim().is_empty()).map(|p| (p, 0)).collect()
         }
     };
+    let answers_wrong = !problems.is_empty();
     let mut out: Vec<Shown> = plan
         .into_iter()
         .map(|(part, copies)| {
-            let name = part.label.trim().to_string();
-            match label_of(offer, &name, &values) {
+            let file = part.label.trim();
+            // For the person: without the folder.
+            let name = file.rsplit('/').next().unwrap_or(file).to_string();
+            match label_of(offer, file, &values) {
                 Err(e) => Shown { label: name, copies, svg: String::new(), errors: vec![e] },
                 Ok((label, inputs)) => {
                     let counters = api::peek_counters(&offer.counter_dir, &label).unwrap_or_default();
                     let r = api::render(RenderRequest { label, inputs, counters, index: 0, outline: false, record: HashMap::new(), at: None, cut_lines: false, part: String::new() });
-                    Shown { label: name, copies, svg: r.svg, errors: r.errors }
+                    // With an answer missing, the label would only say the same again.
+                    Shown { label: name, copies, svg: r.svg, errors: if answers_wrong { Vec::new() } else { r.errors } }
                 }
             }
         })
