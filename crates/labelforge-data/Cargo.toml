@@ -19,6 +19,9 @@ tiberius = { version = "0.13", default-features = false, features = ["tds73", "r
 tokio = { version = "1", features = ["rt", "net", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 ureq = { version = "3", features = ["json"] }
+pbkdf2 = "0.12"
+sha2 = "0.10"
+getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 odbc-api = "13"

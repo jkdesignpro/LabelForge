@@ -4,11 +4,12 @@
 
 use crate::odoo_jobs::{self, Poller, Station};
 use crate::odoo_watch::{self, Rule, Watch};
+use crate::users::{self, Right, User};
 use crate::watch::Watcher;
 use crate::Connection;
 use labelforge_core::api;
 use labelforge_core::printer::Printer;
-use labelforge_core::{counters, driver, library, remote, status, vector, DataSource, Label};
+use labelforge_core::{counters, driver, library, remote, status, vector, versions, DataSource, Label};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -50,6 +51,16 @@ pub struct Settings {
     pub station: String,
     /// Made once; tells computers apart when they have the same name.
     pub station_key: String,
+    /// Folder with `users.json` (see [`users`]). Empty = the settings folder.
+    /// Point several computers at one network folder to share the users.
+    pub users_dir: String,
+    /// Log out after this many minutes without use (0 = never).
+    pub lock_minutes: u32,
+    /// The print station and other programs print only approved versions of
+    /// the labels in the labels folder (see [`versions`]).
+    pub require_approval: bool,
+    /// A version cannot be approved by the person who saved it.
+    pub approve_other: bool,
 }
 
 /// What the app needs from the system it runs on.
@@ -80,6 +91,8 @@ struct Inner {
     /// Latest results of the watched folder and Odoo, newest first.
     log: Mutex<VecDeque<Value>>,
     settings_file: Mutex<()>,
+    /// Who is logged in.
+    session: Mutex<Option<User>>,
 }
 
 #[derive(Clone)]
@@ -104,7 +117,7 @@ fn folder(set: &str, data: &Path, name: &str) -> PathBuf {
 
 impl App {
     pub fn new(host: impl Host) -> App {
-        App(Arc::new(Inner { host: Box::new(host), services: Default::default(), log: Default::default(), settings_file: Default::default() }))
+        App(Arc::new(Inner { host: Box::new(host), services: Default::default(), log: Default::default(), settings_file: Default::default(), session: Default::default() }))
     }
 
     fn settings_path(&self) -> Result<PathBuf, String> {
@@ -156,6 +169,7 @@ impl App {
             history_dir: folder(&s.history_dir, &data, "history"),
             counter_dir: folder(&s.counter_dir, &data, "counters"),
             labels_dir: (!s.labels_dir.trim().is_empty()).then(|| PathBuf::from(s.labels_dir.trim())),
+            approval: s.require_approval,
         }
     }
 
@@ -262,11 +276,127 @@ impl App {
         Ok(v)
     }
 
+    fn users_dir(&self) -> Result<PathBuf, String> {
+        let set = self.settings().users_dir;
+        if set.trim().is_empty() { self.0.host.config_dir() } else { Ok(PathBuf::from(set.trim())) }
+    }
+
+    fn labels_dir(&self) -> Option<PathBuf> {
+        let d = self.settings().labels_dir;
+        (!d.trim().is_empty()).then(|| PathBuf::from(d.trim()))
+    }
+
+    fn user(&self) -> Option<User> {
+        self.0.session.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Name of the person at the computer, for the history. Empty without users.
+    fn user_name(&self) -> String {
+        self.user().map(|u| u.name).unwrap_or_default()
+    }
+
+    /// May the person at the computer do this? Without users, everything.
+    fn allow(&self, need: Right) -> Result<(), String> {
+        match self.user() {
+            _ if need == Right::None => Ok(()),
+            Some(u) if u.can(need) => Ok(()),
+            Some(u) => Err(format!(
+                "{} cannot do this. It needs {}.",
+                u.name,
+                match need {
+                    Right::Admin => "an administrator",
+                    Right::Approve => "an approver",
+                    _ => "a designer",
+                }
+            )),
+            None if users::load(&self.users_dir()?).is_empty() => Ok(()),
+            None => Err("Log in first".into()),
+        }
+    }
+
     /// Run one command. Blocking; the desktop app calls it off the UI thread.
     pub fn run(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        self.allow(right(cmd))?;
         let a = &args;
         let host = &self.0.host;
         match cmd {
+            // Users
+            "session" => {
+                let s = self.settings();
+                let all = users::load(&self.users_dir()?);
+                Ok(json!({
+                    "users": all.iter().map(|u| &u.name).collect::<Vec<_>>(), "user": self.user().map(|u| json!({ "name": u.name, "role": u.role })),
+                    "lock_minutes": s.lock_minutes, "approval": s.require_approval,
+                }))
+            }
+            "login" => match users::check(&self.users_dir()?, text(a, "name"), text(a, "password")) {
+                Ok(u) => {
+                    let v = json!({ "name": u.name, "role": u.role });
+                    *self.0.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(u);
+                    Ok(v)
+                }
+                Err(e) => {
+                    // Guessing passwords must be slow.
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    Err(e)
+                }
+            },
+            "logout" => {
+                *self.0.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                Ok(Value::Null)
+            }
+            "list_users" => Ok(users::load(&self.users_dir()?).iter().map(|u| json!({ "name": u.name, "role": u.role })).collect()),
+            "save_user" => {
+                let dir = self.users_dir()?;
+                users::put(&dir, text(a, "old"), text(a, "name"), text(a, "role"), text(a, "password"))?;
+                let mut me = self.0.session.lock().unwrap_or_else(|e| e.into_inner());
+                // The first user is the one at the computer; a changed user stays who they are.
+                let name = match me.as_ref() {
+                    None => text(a, "name").to_string(),
+                    Some(u) if u.name == text(a, "old") => text(a, "name").to_string(),
+                    Some(u) => u.name.clone(),
+                };
+                *me = users::load(&dir).into_iter().find(|u| u.name == name.trim());
+                Ok(Value::Null)
+            }
+            "delete_user" => {
+                let dir = self.users_dir()?;
+                users::remove(&dir, text(a, "name"))?;
+                let mut me = self.0.session.lock().unwrap_or_else(|e| e.into_inner());
+                if users::load(&dir).is_empty() || me.as_ref().is_some_and(|u| u.name == text(a, "name")) {
+                    *me = None;
+                }
+                Ok(Value::Null)
+            }
+            "change_password" => {
+                users::change_password(&self.users_dir()?, &self.user_name(), text(a, "old"), text(a, "new"))?;
+                Ok(Value::Null)
+            }
+
+            // Versions of the labels in the labels folder
+            "label_versions" => {
+                let p = Path::new(text(a, "path"));
+                let required = self.settings().require_approval;
+                match self.labels_dir() {
+                    Some(d) if versions::kept(&d, p) => Ok(json!({ "kept": true, "required": required, "versions": versions::sync(&d, p, &self.user_name())? })),
+                    _ => Ok(json!({ "kept": false, "required": required, "versions": [] })),
+                }
+            }
+            "read_version" => out(versions::read(&self.labels_dir().ok_or("Choose the labels folder in Settings first")?, Path::new(text(a, "path")), get(a, "n")?)?),
+            "note_version" => out(versions::note(&self.labels_dir().ok_or("Choose the labels folder in Settings first")?, Path::new(text(a, "path")), get(a, "n")?, text(a, "note"))?),
+            "approve_version" => {
+                let (dir, p, n) = (self.labels_dir().ok_or("Choose the labels folder in Settings first")?, Path::new(text(a, "path")), get::<u32>(a, "n")?);
+                let (me, on) = (self.user_name(), get::<bool>(a, "on")?);
+                if on && self.settings().approve_other && !me.is_empty() && versions::list(&dir, p).iter().any(|v| v.n == n && v.by == me) {
+                    return Err("You saved this version yourself. Someone else must approve it.".into());
+                }
+                out(versions::approve(&dir, p, n, &me, on)?)
+            }
+            "label_for_print" => {
+                let (label, version) = versions::for_print(self.labels_dir().as_deref(), Path::new(text(a, "path")), self.settings().require_approval)?;
+                Ok(json!({ "label": label, "version": version }))
+            }
+
             // Rendering
             "render" => out(api::render(get(a, "req")?)),
             "render_pages" => out(api::render_pages(&get(a, "req")?)?),
@@ -347,7 +477,7 @@ impl App {
                 let v = self.0.services.lock().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({
                     "running": v.server.is_some(), "error": v.server_error, "port": v.server.as_ref().map(|s| s.port),
-                    "address": own_address(), "key": host.secret("share").unwrap_or_default(),
+                    "address": own_address(), "key": if self.allow(Right::Admin).is_ok() { host.secret("share").unwrap_or_default() } else { String::new() },
                     "watching": v.watcher.is_some(), "odoo": v.odoo.as_ref().map(|(p, _)| p.state()), "odoo_error": v.odoo_error,
                     "rules": v.rules.as_ref().map(|(w, _)| w.state()), "rules_error": v.rules_error, "log": *self.0.log.lock().unwrap_or_else(|e| e.into_inner()),
                 }))
@@ -415,9 +545,14 @@ impl App {
             "print_direct" => {
                 let mut r: api::DirectRequest = get(a, "req")?;
                 r.printer = self.with_key(r.printer);
+                r.run.by = self.user_name();
                 out(api::print_and_log(&self.history_dir()?, &r, text(a, "file"), text(a, "reprint_of"))?)
             }
-            "log_print" => out(api::log_dialog_print(&self.history_dir()?, &get(a, "run")?, text(a, "file"), text(a, "reprint_of"))?),
+            "log_print" => {
+                let mut run: api::RunRequest = get(a, "run")?;
+                run.by = self.user_name();
+                out(api::log_dialog_print(&self.history_dir()?, &run, text(a, "file"), text(a, "reprint_of"))?)
+            }
             "print_history" => out(api::read_history(&self.history_dir()?, 500)),
             "load_job" => out(api::load_job(&self.history_dir()?, text(a, "id"))?),
 
@@ -425,13 +560,26 @@ impl App {
             "read_label" => out(library::read_label(Path::new(text(a, "path")))?),
             "write_label" => {
                 let l: Label = get(a, "label")?;
-                write_file(Path::new(text(a, "path")), l.to_json().as_bytes())?;
-                Ok(Value::Null)
+                let (p, json) = (Path::new(text(a, "path")), l.to_json());
+                write_file(p, json.as_bytes())?;
+                // In the labels folder, each save is a version.
+                out(match self.labels_dir() {
+                    Some(d) => versions::record(&d, p, &json, &self.user_name(), text(a, "note"))?,
+                    None => None,
+                })
             }
-            "list_labels" => match self.settings().labels_dir.trim() {
-                "" => Err("Choose the labels folder in Settings first".into()),
-                d => out(library::labels(Path::new(d))?),
-            },
+            "list_labels" => {
+                let dir = self.labels_dir().ok_or("Choose the labels folder in Settings first")?;
+                let required = self.settings().require_approval;
+                let mut v = Vec::new();
+                for i in library::labels(&dir)? {
+                    let approved = !required || versions::approved(&dir, Path::new(&i.path)).is_some();
+                    let mut j = out(&i)?;
+                    j["approved"] = approved.into();
+                    v.push(j);
+                }
+                Ok(v.into())
+            }
             "list_templates" => out(library::templates(&self.library_dir()?)?),
             "save_template" => out(library::save_template(&self.library_dir()?, text(a, "name"), &get::<Label>(a, "label")?)?),
             "list_symbols" => {
@@ -467,6 +615,19 @@ impl App {
             "autosaved" => Ok(std::fs::read_to_string(self.0.host.data_dir()?.join("autosave.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)),
             _ => Err(format!("Unknown command '{cmd}'")),
         }
+    }
+}
+
+/// What a command needs from the person at the computer.
+fn right(cmd: &str) -> Right {
+    match cmd {
+        // What the window needs before anyone is logged in.
+        "session" | "login" | "logout" | "version" | "symbologies" | "fonts" | "sms_r1" | "example_label" | "render" => Right::None,
+        "write_label" | "save_template" | "add_symbol" | "note_version" => Right::Design,
+        "approve_version" => Right::Approve,
+        "save_settings" | "save_connection" | "delete_connection" | "test_connection" | "save_printer" | "delete_printer" | "test_printer" | "driver_settings" | "new_share_key"
+        | "set_counter" | "odoo_rule_check" | "list_users" | "save_user" | "delete_user" => Right::Admin,
+        _ => Right::Print,
     }
 }
 
@@ -573,6 +734,76 @@ mod tests {
         assert!(app.run("delete_printer", json!({ "name": "Rebo shop" })).unwrap_err().contains("damaged"));
         assert_eq!(file(), "{oops");
         assert!(app.run("nope", Value::Null).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn users_limit_what_can_be_done_and_saves_become_versions() {
+        let dir = std::env::temp_dir().join(format!("lf-app-users-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("labels")).unwrap();
+        let app = App::new(Test(dir.clone(), Default::default()));
+        let run = |cmd: &str, args: Value| app.run(cmd, args);
+        let login = |name: &str, password: &str| run("login", json!({ "name": name, "password": password }));
+        let file = dir.join("labels/tag.lfl").display().to_string();
+        let save = |name: &str| run("write_label", json!({ "path": file, "label": Label { name: name.into(), ..Default::default() } }));
+
+        // Without users everything is open, and nobody is named.
+        run("save_settings", json!({ "settings": { "labels_dir": dir.join("labels"), "require_approval": true, "approve_other": true } })).unwrap();
+        assert_eq!(save("one").unwrap()["n"], 1);
+        assert_eq!(run("session", json!({})).unwrap(), json!({ "users": [], "user": null, "lock_minutes": 0, "approval": true }));
+
+        // The first user is an administrator and is logged in at once.
+        assert!(run("save_user", json!({ "name": "Olly", "role": "operator", "password": "1234" })).is_err());
+        run("save_user", json!({ "name": "Ada", "role": "admin", "password": "s3cret" })).unwrap();
+        assert_eq!(run("session", json!({})).unwrap()["user"]["name"], "Ada");
+        for (n, r) in [("Olly", "operator"), ("Dan", "designer"), ("Cid", "approver")] {
+            run("save_user", json!({ "name": n, "role": r, "password": "1234" })).unwrap();
+        }
+        assert_eq!(run("session", json!({})).unwrap()["user"]["name"], "Ada", "adding others does not change who is logged in");
+
+        // Logged out: only what the window needs to start.
+        run("logout", json!({})).unwrap();
+        assert_eq!(save("two").unwrap_err(), "Log in first");
+        assert_eq!(run("get_settings", json!({})).unwrap_err(), "Log in first");
+        assert!(run("version", json!({})).is_ok() && run("session", json!({})).unwrap()["users"].as_array().unwrap().len() == 4);
+        assert_eq!(login("Olly", "wrong").unwrap_err(), "Wrong name or password");
+
+        // An operator prints, and changes nothing.
+        login("olly", "1234").unwrap();
+        assert_eq!(save("two").unwrap_err(), "Olly cannot do this. It needs a designer.");
+        assert!(run("save_settings", json!({ "settings": {} })).unwrap_err().contains("needs an administrator"));
+        assert!(run("list_labels", json!({})).is_ok() && run("share_status", json!({})).unwrap()["key"] == "");
+        assert!(run("label_for_print", json!({ "path": file })).unwrap_err().contains("not approved"));
+        assert_eq!(run("list_labels", json!({})).unwrap()[0]["approved"], false);
+
+        // A designer saves versions under their name, and cannot approve.
+        login("Dan", "1234").unwrap();
+        assert_eq!(save("two").unwrap()["by"], "Dan");
+        assert!(run("approve_version", json!({ "path": file, "n": 2, "on": true })).unwrap_err().contains("needs an approver"));
+        run("change_password", json!({ "old": "1234", "new": "pencil" })).unwrap();
+        assert!(login("Dan", "1234").is_err() && login("Dan", "pencil").is_ok());
+
+        // An approver approves what someone else saved, and that is what prints.
+        login("Cid", "1234").unwrap();
+        assert_eq!(save("three").unwrap()["n"], 3);
+        assert!(run("approve_version", json!({ "path": file, "n": 3, "on": true })).unwrap_err().contains("Someone else must approve"));
+        let all = run("approve_version", json!({ "path": file, "n": 2, "on": true })).unwrap();
+        assert_eq!((all[1]["approved_by"].as_str(), all[1]["by"].as_str()), (Some("Cid"), Some("Dan")));
+        let got = run("label_for_print", json!({ "path": file })).unwrap();
+        assert_eq!((got["label"]["name"].as_str(), got["version"].as_str()), (Some("two"), Some("2")));
+        assert_eq!(run("list_labels", json!({})).unwrap()[0]["approved"], true);
+        assert_eq!(run("read_version", json!({ "path": file, "n": 1 })).unwrap()["name"], "one");
+        let state = run("label_versions", json!({ "path": file })).unwrap();
+        assert_eq!((state["kept"].as_bool(), state["versions"].as_array().map(|v| v.len())), (Some(true), Some(3)));
+        assert_eq!(run("label_versions", json!({ "path": dir.join("elsewhere.lfl") })).unwrap()["kept"], false);
+
+        // When the last user goes, everything is open again.
+        login("Ada", "s3cret").unwrap();
+        for n in ["Olly", "Dan", "Cid", "Ada"] {
+            run("delete_user", json!({ "name": n })).unwrap();
+        }
+        assert!(run("session", json!({})).unwrap()["user"].is_null() && save("four").is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

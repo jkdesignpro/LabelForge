@@ -197,7 +197,7 @@ impl Worker {
             self.journal.jobs.insert(j.id, Value::Null);
             self.journal.write(&self.path)?;
             let what = format!("Odoo: {} on {}", j.ticket.label, j.ticket.printer);
-            let result = match print_tracked(offer, &j.ticket, &j.track) {
+            let result = match print_tracked(offer, &Ticket { by: "Odoo".into(), ..j.ticket.clone() }, &j.track) {
                 Ok((rec, numbers)) => {
                     log(Ok(format!("{what}: {} label{} printed", rec.count, if rec.count == 1 { "" } else { "s" })));
                     json!({ "id": j.id, "ok": true, "numbers": numbers })

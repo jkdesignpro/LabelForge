@@ -6,6 +6,7 @@ import { $, $$, call, esc, remember, state, status, why } from './core.js';
 import { recordCopies } from './data.js';
 import { openSettings } from './library.js';
 import { printerOptions, promptFields, promptValues, reserve, send } from './printing.js';
+import { can, logOut, session } from './users.js';
 
 let labels = [];
 let job = null; // { path, label, data, row, counters }
@@ -14,19 +15,25 @@ const say = (t, kind = '') => { const m = $('#stmsg'); m.textContent = t; m.clas
 
 export async function openStation() {
   box.hidden = false;
-  box.innerHTML = `<header><b>Print station</b><input id="stfind" placeholder="Find a label…" autocomplete="off"><span class="grow"></span><button id="stfull">Full screen</button><button id="stexit">Back to the designer</button></header>
+  box.innerHTML = `<header><b>Print station</b><input id="stfind" placeholder="Find a label…" autocomplete="off"><span class="grow"></span><button id="stfull">Full screen</button><button id="stexit">${can('designer') ? 'Back to the designer' : `Log out ${esc(session.user?.name || '')}`}</button></header>
     <main><nav id="stlist"></nav><section id="stjob"></section></main><footer id="stmsg"></footer>`;
-  $('#stexit').onclick = () => { box.hidden = true; box.innerHTML = ''; job = null; if (document.fullscreenElement) document.exitFullscreen(); };
+  $('#stexit').onclick = () => { if (!can('designer')) { logOut(); return; } closeStation(); };
   $('#stfull').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen?.().catch(() => {}));
   $('#stfind').oninput = renderList;
   job = null;
   $('#stjob').innerHTML = '<p class="big">Choose a label on the left.</p>';
   try { labels = await call('list_labels'); } catch (e) {
     labels = [];
-    $('#stjob').innerHTML = `<p class="big">${esc(why(e))}</p><button class="huge" id="stset">Open Settings</button>`;
-    $('#stset').onclick = () => openSettings(openStation);
+    $('#stjob').innerHTML = `<p class="big">${esc(why(e))}</p>${can('admin') ? '<button class="huge" id="stset">Open Settings</button>' : ''}`;
+    if ($('#stset')) $('#stset').onclick = () => openSettings(openStation);
   }
   renderList();
+}
+/** Close the print station (the next person may not be an operator). */
+export function closeStation() {
+  if (box.hidden) return;
+  box.hidden = true; box.innerHTML = ''; job = null;
+  if (document.fullscreenElement) document.exitFullscreen();
 }
 function renderList() {
   const q = $('#stfind').value.trim().toLowerCase();
@@ -34,7 +41,7 @@ function renderList() {
   let group = null, h = '';
   for (const l of list) {
     if (l.group !== group) { group = l.group; if (group) h += `<h4>${esc(group)}</h4>`; }
-    h += `<button data-path="${esc(l.path)}" class="${job?.path === l.path ? 'on' : ''}">${esc(l.name)}</button>`;
+    h += `<button data-path="${esc(l.path)}" class="${job?.path === l.path ? 'on' : ''} ${l.approved === false ? 'off' : ''}">${esc(l.name)}${l.approved === false ? '<small>not approved</small>' : ''}</button>`;
   }
   $('#stlist').innerHTML = h || '<p class="hint">No labels here.</p>';
 }
@@ -46,8 +53,8 @@ box.addEventListener('click', (e) => {
 async function pick(path) {
   say('');
   try {
-    const label = await call('read_label', { path });
-    job = { path, label, data: null, row: null, counters: {} };
+    const { label, version } = await call('label_for_print', { path });
+    job = { path, label, version, data: null, row: null, counters: {} };
     if (label.data_source?.kind) { say('Reading data…'); job.data = await call('load_data', { source: label.data_source }); say(''); }
   } catch (e) { job = null; $('#stjob').innerHTML = ''; say(why(e), 'err'); renderList(); return; }
   const L = job.label;
@@ -112,7 +119,7 @@ function run() {
   const qty = Math.max(1, parseInt($('#stqty').value, 10) || 1);
   const L = job.label;
   const records = job.data ? [{ values: record(), copies: recordCopies(job.data.rows[job.row], qty, job.data, L.data_source) }] : [];
-  return { label: L, inputs: promptValues($('#stform')), index: 0, quantity: qty, records, counters: job.counters, cut_lines: L.model === 'sms-r1' };
+  return { label: L, inputs: promptValues($('#stform')), index: 0, quantity: qty, records, counters: job.counters, cut_lines: L.model === 'sms-r1', version: job.version };
 }
 let seq = 0;
 async function preview(quiet = false) {

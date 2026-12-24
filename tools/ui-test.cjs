@@ -34,6 +34,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   p.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
   p.on('dialog', (d) => d.accept());
   let failed = 0;
+  // A command that is refused on purpose shows in the console too.
+  const refused = () => { for (let i = problems.length; i--;) if (/status of 400/.test(problems[i])) problems.splice(i, 1); };
   // Only the tests with this in their name: LF_ONLY=makers node tools/ui-test.cjs
   const only = process.env.LF_ONLY;
   const test = async (name, fn) => {
@@ -623,6 +625,193 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.match(await p.textContent('#status'), /1 object /);
     assert((await p.locator('#fontlist option').count()) > 1, 'fonts of this computer');
     for (const [k, v] of [['width_mm', '100'], ['height_mm', '50']]) { await p.fill(`[data-l=${k}]`, v); await p.press(`[data-l=${k}]`, 'Tab'); }
+  });
+
+  await test('versions and approval: each save is kept, the approved one prints', async () => {
+    const at = async (fx, fy) => { const b = await p.locator('#paper').boundingBox(); return { x: b.x + b.width * fx, y: b.y + b.height * fy }; };
+    const retitle = async (text) => { const t = await at(0.2, 0.15); await p.mouse.click(t.x, t.y); await p.fill('[data-k="kind.text"]', text); await p.locator('#stage').click({ position: { x: 5, y: 5 } }); };
+    const save = async (n) => { await p.keyboard.press('Control+s'); await p.waitForSelector(`#status:has-text("as version ${n}")`); };
+    const openShop = async (name) => { await p.click('[data-act=new]'); await p.click(`#shoplabels li:has-text("${name}")`); await p.waitForSelector('#startdlg', { state: 'hidden' }); await settle(); };
+    await template('Machine shop part tag');
+    const label = await st('s.label');
+    assert(await p.isDisabled('[data-act=versions]'), 'a new label has no versions');
+    const file = path.join(tmp, 'labels/Stores/Versioned.lfl');
+    await api('save_settings', { settings: { ...(await api('get_settings')), labels_dir: path.join(tmp, 'labels') } });
+    await api('write_label', { path: file, label: { ...label, name: 'Versioned' } });
+    await api('write_label', { path: path.join(tmp, 'labels/Stores/Only a draft.lfl'), label: { ...label, name: 'Only a draft' } });
+
+    // Open it from the labels folder, change it and save: version 2.
+    await openShop('Versioned');
+    await p.waitForSelector('#status:has-text("version 1")');
+    await retitle('SECOND {part}');
+    await save(2);
+    await retitle('THIRD {part}');
+    await save(3);
+    await save(3); // nothing changed: no new version
+
+    // The dialog shows what changed, keeps a note and approves.
+    await p.click('[data-act=versions]');
+    await p.waitForSelector('#verapprove');
+    assert.equal(await p.locator('#verlist tr[data-n]').count(), 3);
+    assert.match(await p.textContent('#verdiff'), /Text "THIRD \{part\}": changed text/);
+    await p.click('#verlist tr[data-n="2"]');
+    await p.waitForSelector('#verdiff:has-text("SECOND")');
+    await p.fill('#vernote', 'New heading');
+    await p.click('#vernotesave');
+    await p.waitForSelector('#verlist tr[data-n="2"]:has-text("New heading")');
+    await p.click('#verapprove');
+    await p.waitForSelector('#verapprove:has-text("Take back the approval")');
+    assert.match(await p.textContent('#verstate'), /Version 2 is approved/);
+    await shot('versions');
+
+    // Going back to version 1 is unsaved work, and a new version when saved.
+    await p.click('#verlist tr[data-n="1"]');
+    await p.waitForSelector('#verside:has-text("The first version")');
+    await p.click('#veropen');
+    await p.waitForSelector('#verdlg', { state: 'hidden' });
+    assert.deepStrictEqual(await st('[s.label.objects.find((o) => o.id === "title").kind.text, s.dirty]'), ['PART {part}', true]);
+    await save(4);
+    assert.equal(await st('s.verText'), 'version 4, not approved (version 2 is)');
+    assert.equal((await api('label_versions', { path: file })).versions[3].note, 'Back to version 1');
+
+    // With approval asked for, the print station prints version 2 and no drafts.
+    await p.click('[data-act=settings]');
+    await p.check('[data-s=require_approval]');
+    await p.click('#setsave');
+    await p.waitForSelector('#seterr.ok');
+    await p.click('#setdlg button[value=cancel]');
+    await p.click('[data-act=station]');
+    await p.waitForSelector('#stlist button.off:has-text("Only a draft")');
+    await p.click('#stlist button:has-text("Versioned")');
+    await p.waitForSelector('#stprev svg');
+    await p.waitForFunction(() => document.querySelector('#stprev').textContent.includes('SECOND'));
+    await p.click('#stlist button:has-text("Only a draft")');
+    await p.waitForSelector('#stmsg.err:has-text("not approved")');
+    await p.click('#stexit');
+    await api('save_settings', { settings: { ...(await api('get_settings')), require_approval: false } });
+    refused();
+  });
+
+  await test('users: log in, each role sees its own, log out', async () => {
+    const file = path.join(tmp, 'labels/Stores/For users.lfl');
+    await template('Machine shop part tag');
+    await api('save_settings', { settings: { ...(await api('get_settings')), labels_dir: path.join(tmp, 'labels'), require_approval: true } });
+    await api('write_label', { path: file, label: { ...(await st('s.label')), name: 'For users' } });
+    const add = async (name, role, password) => {
+      await p.click('#setusers [data-user=""]');
+      await p.fill('#euname', name);
+      await p.selectOption('#eurole', role);
+      await p.fill('#eupass', password);
+      await p.click('#eusave');
+    };
+    const login = async (name, password) => { await p.waitForSelector('#logindlg[open]'); await p.selectOption('#loginname', name); await p.fill('#loginpass', password); await p.click('#logingo'); };
+    const raw = (cmd, args = {}) => p.evaluate(async ([cmd, args]) => { const r = await fetch('/api/' + cmd, { method: 'POST', body: JSON.stringify(args) }); return [r.status, await r.text()]; }, [cmd, args]);
+
+    // The first user must be an administrator, and is logged in at once.
+    await p.click('[data-act=settings]');
+    await p.waitForSelector('#setusers:has-text("There are no users")');
+    await add('Olly', 'operator', '1234');
+    await p.waitForSelector('#euerr:has-text("first user must be an administrator")');
+    await p.click('#edituserdlg button[value=cancel]');
+    await add('Ada', 'admin', 'abc');
+    await p.waitForSelector('#euerr:has-text("at least 4")');
+    await p.fill('#eupass', 's3cret');
+    await p.click('#eusave');
+    await p.waitForSelector('#userbtn:has-text("Ada")');
+    await add('Olly', 'operator', '1234');
+    await p.waitForSelector('#userlist:has-text("Olly")');
+    await add('Dan', 'designer', 'pencil');
+    await p.waitForSelector('#userlist:has-text("Dan")');
+    await shot('users');
+    await p.click('#setdlg button[value=cancel]');
+
+    // Log out: nothing works until someone logs in.
+    await p.click('#userbtn');
+    await p.click('#userout');
+    await p.waitForSelector('#logindlg[open]');
+    await p.keyboard.press('Escape');
+    assert(await p.isVisible('#logindlg'), 'Escape does not get you in');
+    assert.deepStrictEqual(await raw('get_settings'), [400, 'Log in first']);
+    await login('Olly', 'wrong');
+    await p.waitForSelector('#loginerr:has-text("Wrong name or password")');
+    await shot('login');
+
+    // The operator gets the print station and nothing else, and cannot print a draft.
+    await login('Olly', '1234');
+    await p.waitForSelector('#stexit:has-text("Log out Olly")');
+    assert(await p.isHidden('[data-act=settings]'));
+    assert.deepStrictEqual((await raw('save_settings', { settings: {} }))[1], 'Olly cannot do this. It needs an administrator.');
+    assert.deepStrictEqual((await raw('write_label', { path: file, label: await st('s.label') }))[1], 'Olly cannot do this. It needs a designer.');
+    await p.click('#stlist button:has-text("For users")');
+    await p.waitForSelector('#stmsg.err:has-text("not approved")');
+
+    // The designer changes the label and cannot approve it or open the settings.
+    await p.click('#stexit');
+    await login('Dan', 'pencil');
+    await p.waitForSelector('#userbtn:has-text("Dan")');
+    assert(await p.isHidden('#station') && await p.isHidden('[data-act=settings]') && await p.isHidden('[data-act=printers]'));
+    await p.click('[data-act=new]');
+    await p.click('#shoplabels li:has-text("For users")');
+    await p.waitForSelector('#status:has-text("version 1, not approved")');
+    const b = await p.locator('#paper').boundingBox();
+    await p.mouse.click(b.x + b.width * 0.2, b.y + b.height * 0.15);
+    await p.fill('[data-k="kind.text"]', 'BY DAN {part}');
+    await p.keyboard.press('Control+s');
+    await p.waitForSelector('#status:has-text("as version 2")');
+    await p.click('[data-act=versions]');
+    await p.waitForSelector('#verapprove');
+    assert(await p.isDisabled('#verapprove'));
+    assert.match(await p.textContent('#verlist tr[data-n="2"]'), /Dan/);
+    await p.click('#verdlg button[value=cancel]');
+    // Dan changes his own password.
+    await p.click('#userbtn');
+    await p.fill('#pwold', 'pencil'); await p.fill('#pwnew', 'marker'); await p.fill('#pwagain', 'marker');
+    await p.click('#pwsave');
+    await p.waitForSelector('#usererr.ok');
+    await p.click('#userout');
+
+    // The administrator approves; now the operator can print it, under their name.
+    await login('Ada', 's3cret');
+    await p.waitForSelector('#userbtn:has-text("Ada")');
+    await p.click('[data-act=versions]');
+    await p.click('#verapprove');
+    await p.waitForSelector('#verapprove:has-text("Take back the approval")');
+    assert.match(await p.textContent('#verlist tr[data-n="2"]'), /Dan.*by Ada/);
+    await p.click('#verdlg button[value=cancel]');
+    const net = require('net').createServer((c) => c.on('data', () => {})).listen(0, '127.0.0.1');
+    await new Promise((r) => net.once('listening', r));
+    await api('save_printer', { printer: { name: 'Users test', language: 'zpl', connection: 'tcp', host: '127.0.0.1', port: net.address().port, dpi: 203 }, old_name: '' });
+    await p.click('#userbtn');
+    await p.click('#userout');
+    await login('Olly', '1234');
+    await p.click('#stlist button:has-text("For users")');
+    await p.waitForSelector('#stgo');
+    await p.fill('#stform [data-p]', 'X-1');
+    await p.selectOption('#stprinter', 'Users test');
+    await p.click('#stgo');
+    await p.waitForSelector('#stmsg.ok');
+    const last = (await api('print_history'))[0];
+    assert.deepStrictEqual([last.label, last.by, last.version], ['For users', 'Olly', '2']);
+
+    // Remove the users again: everything is open as before.
+    await p.click('#stexit');
+    await login('Ada', 's3cret');
+    await p.waitForSelector('#userbtn:has-text("Ada")');
+    await api('delete_printer', { name: 'Users test' });
+    net.close();
+    await p.click('[data-act=settings]');
+    for (const name of ['Dan', 'Olly', 'Ada']) {
+      await p.click(`#setusers [data-user="${name}"]`);
+      await p.click('#eudel');
+      await p.waitForFunction((n) => !document.querySelector('#userlist').textContent.includes(n), name);
+    }
+    assert(await p.isHidden('#userbtn') && await p.isHidden('#logindlg'));
+    await p.uncheck('[data-s=require_approval]');
+    await p.click('#setsave');
+    await p.waitForSelector('#seterr.ok');
+    await p.click('#setdlg button[value=cancel]');
+    assert.deepStrictEqual((await api('session')).users, []);
+    refused();
   });
 
   await test('exports: PNG, PDF, SVG and saving', async () => {

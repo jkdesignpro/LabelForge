@@ -6,6 +6,7 @@ import { forgetRecent, mutate, openPath, recentFiles, startFrom } from './app.js
 import { openConnections } from './data.js';
 import { renderMakerButtons } from './makers.js';
 import { renderRules, renderRuleState } from './rules.js';
+import { renderUsers } from './users.js';
 import { ROLLS, SHEETS, SMS_R1 } from './stock.js';
 import { SYMBOLS } from './symbols.js';
 import { TEMPLATES } from './templates.js';
@@ -213,6 +214,25 @@ $('#symfolders').onclick = () => openSettings(() => openSymbols(symDone));
 
 // ---------- start: templates and recent labels ----------
 let starts = [];
+let shop = [];
+/** The labels of the labels folder, to open from the start dialog. */
+function renderShop() {
+  const q = $('#shopfind').value.trim().toLowerCase();
+  const list = shop.filter((l) => !q || `${l.group} ${l.name}`.toLowerCase().includes(q));
+  let group = '', h = '';
+  for (const [i, l] of shop.entries()) {
+    if (!list.includes(l)) continue;
+    if (l.group !== group) { group = l.group; h += `<li class="group">${esc(group)}</li>`; }
+    h += `<li data-shop="${i}" title="${esc(l.path)}">${esc(l.name)}${l.approved === false ? ' <small class="hint">not approved</small>' : ''}</li>`;
+  }
+  $('#shoplabels').innerHTML = h || `<li class="group">${shop.length ? 'Nothing found.' : 'No labels yet, or no labels folder is set in Settings.'}</li>`;
+  $('#shopfind').hidden = shop.length < 8;
+}
+$('#shopfind').addEventListener('input', renderShop);
+$('#shoplabels').addEventListener('click', async (e) => {
+  const i = e.target.closest('[data-shop]')?.dataset.shop;
+  if (i !== undefined && (await openPath(shop[+i].path))) $('#startdlg').close();
+});
 export async function openStart() {
   let own = [];
   try { own = await call('list_templates'); } catch (e) { status(why(e), true); }
@@ -227,6 +247,8 @@ export async function openStart() {
   $('#recent').innerHTML = recent.length ? recent.map((r, i) => `<li data-recent="${i}" title="${esc(r.path)}">${esc(r.name)}</li>`).join('') : `<li class="hint">${TAURI ? 'Labels you open or save show here.' : ''}</li>`;
   $('#tplgrid').innerHTML = starts.map((t, i) => `<button type="button" data-tpl="${i}"><span class="thumb"></span><b>${esc(t.name)}</b><small>${esc(t.note)}</small></button>`).join('');
   $('#startdlg').showModal();
+  $('#shopfind').value = '';
+  call('get_settings').then((s) => (s.labels_dir ? call('list_labels') : [])).then((l) => { shop = l; renderShop(); }).catch(() => { shop = []; renderShop(); });
   starts.forEach(async (t, i) => {
     try {
       const label = await t.label();
@@ -286,6 +308,12 @@ function renderSettings() {
     <p class="hint">A Print label button in Odoo on products, lots, transfers and orders, for the printers of this computer. Needs the LabelForge app in Odoo (Odoo.sh or your own server, see docs/ODOO.md) and the labels folder.</p><div id="odoostate"></div>`;
   $('#odooconn').onclick = () => openConnections(set.odoo_connection, 'odoo');
   renderRules(set);
+  renderUsers(set);
+  $('#setversions').innerHTML = `<p class="hint">Each save of a label in the labels folder is kept as a version: see who changed what, and go back. Open them with Versions… in the designer.</p>
+    <label class="check">Print only approved labels <input type="checkbox" data-s="require_approval" ${set.require_approval ? 'checked' : ''}></label>
+    <p class="hint">The print station, Odoo, the watched folder and other programs then print the newest approved version of a label, also when someone has changed the label since. A label without an approved version does not print there.</p>
+    <label class="check">Approved by someone else <input type="checkbox" data-s="approve_other" ${set.approve_other ? 'checked' : ''}></label>
+    <p class="hint">A version cannot be approved by the person who saved it. Needs users.</p>`;
   if ($('#addsymdir')) $('#addsymdir').onclick = async () => { const d = await call('pick_folder'); if (d) { set.symbol_dirs.push(d); renderSettings(); renderShare(); } };
 }
 async function renderShare() {
@@ -322,7 +350,7 @@ $('#setdlg').addEventListener('change', (e) => {
   const k = e.target.dataset.s;
   if (!k) return;
   const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value.trim();
-  set[k] = k === 'symbol_dirs' ? v.split('\n').map((x) => x.trim()).filter(Boolean) : k === 'share_port' ? parseInt(v, 10) || 0 : v;
+  set[k] = k === 'symbol_dirs' ? v.split('\n').map((x) => x.trim()).filter(Boolean) : k === 'share_port' || k === 'lock_minutes' ? parseInt(v, 10) || 0 : v;
 });
 $('#setdlg').addEventListener('click', async (e) => {
   const { browse, counter } = e.target.dataset;
@@ -343,6 +371,7 @@ $('#setsave').onclick = async () => {
   try {
     if (set.watch && !set.labels_dir) throw new Error('Choose the labels folder too: watched files name the label to print');
     if (set.odoo_jobs && !set.labels_dir) throw new Error('Choose the labels folder too: Odoo prints the labels that are in it');
+    if (set.require_approval && !set.labels_dir) throw new Error('Choose the labels folder too: approval is for the labels that are in it');
     if (set.odoo_jobs && !set.odoo_connection) throw new Error('Choose the Odoo connection to print jobs from');
     if (set.odoo_rules.some((r) => r.on) && !set.odoo_connection) throw new Error('Choose the Odoo connection for the rules');
     if (set.odoo_rules.some((r) => r.on) && !set.labels_dir) throw new Error('Choose the labels folder too: the rules print the labels that are in it');
@@ -351,9 +380,12 @@ $('#setsave').onclick = async () => {
     set = await call('get_settings');
     renderSettings();
     await Promise.all([renderShare(), renderCounters()]);
+    document.dispatchEvent(new Event('lf-users'));
     m.className = 'ok'; m.textContent = 'Saved.';
   } catch (e) { m.className = 'err'; m.textContent = why(e); }
 };
+// A user was added, changed or removed while the settings were open.
+document.addEventListener('lf-users', () => { if ($('#setdlg').open) renderUsers(set); });
 // A connection was added while the settings were open.
 $('#conndlg').addEventListener('close', () => {
   if (!$('#setdlg').open) return;

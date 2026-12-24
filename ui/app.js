@@ -10,7 +10,9 @@ import { SHAPES } from './shapes.js';
 import { openSettings, openStart, openSymbols, recolour, renderStockName } from './library.js';
 import { currentRecord, loadConnections, loadData, renderDataPanel, runRecords } from './data.js';
 import { loadPrinters, openHistory, openPrint, openPrinters } from './printing.js';
-import { openStation } from './station.js';
+import { closeStation, openStation } from './station.js';
+import { can, onLogin, signIn } from './users.js';
+import { openVersions, setVersionHooks, versionsOpened, versionsSaved } from './versions.js';
 
 const SYM_GROUPS = { linear: 'Linear', retail: 'Retail (EAN/UPC)', gs1: 'GS1', two_d: '2D', stacked: 'Stacked', hibc: 'HIBC (health)', postal: 'Postal', other: 'Other' };
 const symName = (key) => (catalog.symbologies.find((s) => s.key === key) || { name: key }).name;
@@ -877,6 +879,7 @@ function load(label, path, dirty = false) {
   refresh();
   renderDataPanel();
   if (label.data_source?.kind) loadData(true);
+  versionsOpened().then(refresh);
 }
 /** Start from a copy (template, example or blank). */
 export async function startFrom(label) {
@@ -908,23 +911,39 @@ $('#openfile').addEventListener('change', (e) => {
   e.target.value = '';
   if (f) openText(f);
 });
+// A file that was opened from a folder, not handed over by the browser.
+const onDisk = (p) => !!p && /^(\/|\\\\|[A-Za-z]:[\\/])/.test(p);
+let saveNote = '';
 async function saveFile(as) {
-  if (!TAURI) {
+  if (!TAURI && (as || !onDisk(state.path))) {
     download(state.label.name + '.lfl', JSON.stringify(state.label, null, 2), 'application/json');
   } else {
     try {
       const p = (!as && state.path) || (await call('pick_save', { name: state.label.name }));
       if (!p) return;
-      await call('write_label', { path: p, label: state.label });
+      const v = await call('write_label', { path: p, label: state.label, note: saveNote });
+      saveNote = '';
       state.path = p;
       addRecent(p);
-      status('Saved ' + p);
+      state.dirty = false;
+      await versionsSaved(v);
+      status(`Saved ${p}${v ? ` as version ${v.n}` : ''}`);
     } catch (e) { status('Save failed: ' + why(e), true); return; }
   }
   state.dirty = false;
   autosaveClear();
   renderTitle();
 }
+setVersionHooks({
+  // An earlier version comes back as unsaved work on the same file.
+  open: async (label, path, n) => {
+    if (!(await confirmDiscard())) return false;
+    load(label, path, true);
+    saveNote = `Back to version ${n}`;
+    autosaveSoon();
+    return true;
+  },
+});
 async function exportAs(fmt) {
   const L = state.label;
   const one = { label: L, inputs: {}, index: 0, outline: false, record: currentRecord(), counters: state.counters };
@@ -973,6 +992,7 @@ const actions = {
   front: () => reorder(1), back: () => reorder(-1),
   print: () => openPrint(),
   station: openStation,
+  versions: openVersions,
   printers: () => openPrinters(state.printers[0]?.name || ''),
   history: openHistory,
   settings: openSettings,
@@ -1104,7 +1124,18 @@ async function openWaiting() {
   return files.length ? openPath(files[files.length - 1]) : false;
 }
 
+/** Someone has logged in: show them what is theirs. */
+async function welcome() {
+  await Promise.all([loadPrinters(), loadConnections()]);
+  // An operator has the print station and nothing else.
+  if (can('designer')) closeStation(); else await openStation();
+  await versionsOpened();
+  refresh();
+}
+onLogin(welcome);
+
 async function start() {
+  await signIn();
   const [sym, sms] = await Promise.all([call('symbologies'), call('sms_r1'), loadPrinters(), loadConnections()]);
   catalog.symbologies = sym;
   catalog.ribbons = sms.ribbons;
@@ -1117,5 +1148,6 @@ async function start() {
   if (saved?.label && (await ask(`LabelForge closed before "${saved.label.name}" was saved. Open the unsaved work?`))) load(saved.label, saved.path, true);
   else if (saved) autosaveClear();
   await openWaiting();
+  if (!can('designer')) await openStation();
 }
 start().catch((e) => { status('Could not start: ' + why(e), true); refresh(); });

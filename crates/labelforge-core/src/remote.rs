@@ -33,6 +33,8 @@ pub struct Offer {
     pub counter_dir: PathBuf,
     /// Folder with the labels that programs may print by name.
     pub labels_dir: Option<PathBuf>,
+    /// Print only approved versions of the labels (see [`crate::versions`]).
+    pub approval: bool,
 }
 
 /// A request to print a label file by name.
@@ -49,6 +51,9 @@ pub struct Ticket {
     pub values: HashMap<String, String>,
     /// Data records, each printed `copies` times.
     pub records: Vec<RunRecord>,
+    /// What asked for this, for the print history. Set here, not by the sender.
+    #[serde(skip)]
+    pub by: String,
 }
 
 fn find_printer<'a>(offer: &'a Offer, name: &str) -> Result<&'a Printer, String> {
@@ -94,8 +99,8 @@ pub fn print_ticket(offer: &Offer, t: &Ticket) -> Result<PrintRecord, String> {
 pub fn print_tracked(offer: &Offer, t: &Ticket, track: &str) -> Result<(PrintRecord, Vec<Vec<String>>), String> {
     let item = label_file(offer, &t.label)?;
     let printer = find_printer(offer, &t.printer)?.clone();
-    let label = crate::library::read_label(std::path::Path::new(&item.path))?;
-    let mut run = RunRequest { label, inputs: t.values.clone(), quantity: t.quantity.max(1), records: t.records.clone(), ..Default::default() };
+    let (label, version) = crate::versions::for_print(offer.labels_dir.as_deref(), std::path::Path::new(&item.path), offer.approval)?;
+    let mut run = RunRequest { label, version, by: t.by.clone(), inputs: t.values.clone(), quantity: t.quantity.max(1), records: t.records.clone(), ..Default::default() };
     let total = api::run_total(&run);
     if total == 0 || total > api::MAX_RUN {
         return Err(format!("A print run must have between 1 and {} labels", api::MAX_RUN));
@@ -215,7 +220,8 @@ fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Value
             Ok(items.iter().map(|i| json!({ "name": i.name, "folder": i.group })).collect())
         }
         ("POST", "/api/print") => {
-            let t: Ticket = serde_json::from_slice(&body).map_err(|e| bad(&format!("Not a print request: {e}")))?;
+            let mut t: Ticket = serde_json::from_slice(&body).map_err(|e| bad(&format!("Not a print request: {e}")))?;
+            t.by = "Another program".into();
             out(print_ticket(&offer, &t).map_err(failed)?)
         }
         ("POST", "/api/run") => {
@@ -319,7 +325,7 @@ mod tests {
         let key = new_key().unwrap();
         assert_eq!((key.len(), key == new_key().unwrap()), (23, false));
         let hop = Printer { name: "Elsewhere".into(), connection: "remote".into(), ..Default::default() };
-        let offer = Offer { key: key.clone(), printers: vec![raw, hop], history_dir: dir.join("there"), counter_dir: dir.join("counters"), labels_dir: Some(dir.join("labels")) };
+        let offer = Offer { key: key.clone(), printers: vec![raw, hop], history_dir: dir.join("there"), counter_dir: dir.join("counters"), labels_dir: Some(dir.join("labels")), approval: false };
         let server = serve("127.0.0.1:0", move || offer.clone()).unwrap();
 
         let far = Printer { name: "Godex (shop)".into(), connection: "remote".into(), host: "127.0.0.1".into(), port: server.port, queue: "Godex".into(), key, ..Default::default() };

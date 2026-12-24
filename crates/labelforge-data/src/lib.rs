@@ -10,6 +10,7 @@ pub mod odoo;
 pub mod odoo_jobs;
 pub mod odoo_watch;
 mod sql;
+pub mod users;
 pub mod watch;
 
 use labelforge_core::DataSource;

@@ -148,6 +148,30 @@ button.tiny.set { color: #fff; background: #5a564d; border-color: #5a564d; }
 .layer input[data-y=condition] { flex: 1 1 100%; font-size: 11px; }
 #checks { list-style: none; margin: 0; padding: 0; font-size: 12px; }
 #checks li { padding: 2px 0 2px 8px; border-left: 3px solid #7f9a83; margin-bottom: 3px; color: var(--muted); }
+/* What is not for this person. */
+body[data-role=operator] [data-need], body[data-role=designer] [data-need=admin], body[data-role=approver] [data-need=admin] { display: none; }
+#userbtn { font-weight: 600; }
+.toolbar button, .toolbar select { padding-left: 7px; padding-right: 7px; }
+.toolbar .brand { margin-right: 4px; }
+#userlist .rule { grid-template-columns: minmax(0, 1fr) auto; }
+#setusers input[type=number] { width: 70px; flex: none; }
+#logindlg { min-width: 320px; }
+#logindlg::backdrop { background: var(--bg); }
+.vercols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; align-items: start; }
+#verlist { max-height: 420px; }
+#verlist tr[data-n] { cursor: pointer; }
+#verlist tr.on td { background: var(--accent); color: #fff; }
+#verpic { background: #fff; border: 1px solid var(--line); padding: 6px; margin-bottom: 8px; }
+#verpic svg { display: block; width: 100%; height: auto; max-height: 220px; }
+#verdiff { margin: 0 0 8px; padding-left: 18px; max-height: 130px; overflow: auto; font-size: 12px; }
+#shoplabels { list-style: none; margin: 4px 0 0; padding: 0; max-height: 220px; overflow: auto; }
+#shoplabels li { padding: 3px 6px; cursor: pointer; border-radius: 3px; }
+#shoplabels li:hover { background: var(--bg); }
+#shoplabels li.group { font-weight: 600; cursor: default; color: var(--muted); }
+#shoplabels li.group:hover { background: none; }
+#shopfind { width: 100%; }
+#stlist button.off { opacity: .55; }
+#stlist button small { display: block; font-weight: 400; }
 #checks li.go { cursor: pointer; }
 #checks li.go:hover { background: var(--bg); }
 #ctxmenu { position: fixed; z-index: 50; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 3px 10px rgba(0, 0, 0, .25); padding: 3px; min-width: 150px; display: flex; flex-direction: column; }

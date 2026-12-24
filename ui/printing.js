@@ -4,6 +4,7 @@
 import { $, $$, TAURI, ask, call, esc, exportText, remember, state, status, why } from './core.js';
 import { runRecords } from './data.js';
 import { renderCanvas } from './canvas.js';
+import { printedVersion } from './versions.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const runTotal = (run) => (run.records?.length ? run.records.reduce((n, r) => n + r.copies, 0) : run.quantity);
@@ -133,6 +134,7 @@ $('#printdlg').addEventListener('close', async () => {
   if ($('#printdlg').returnValue !== 'default') return;
   try {
     const { run } = printJob();
+    if (!again) run.version = printedVersion();
     const name = $('#pprinter').value;
     remember.set('printer', name);
     const msg = await send(again ? run : await reserve(run), name, again ? '' : state.path || '', again ? again.id : '');
@@ -277,9 +279,9 @@ let history = [];
 const keyValues = (h, v) => Object.entries(v || {}).sort(([a], [b]) => (h.first?.[a] === h.last?.[a]) - (h.first?.[b] === h.last?.[b])).slice(0, 4).map(([k, x]) => `${k}=${x}`).join(', ');
 function renderHistory() {
   const q = $('#histfind').value.trim().toLowerCase();
-  const rows = history.map((h, i) => [h, i]).filter(([h]) => !q || JSON.stringify([h.time, h.label, h.file, h.printer, h.first, h.last]).toLowerCase().includes(q));
+  const rows = history.map((h, i) => [h, i]).filter(([h]) => !q || JSON.stringify([h.time, h.label, h.file, h.printer, h.by, h.first, h.last]).toLowerCase().includes(q));
   $('#histlist').innerHTML = rows.length
-    ? `<table><thead><tr><th>Time</th><th>Label</th><th>Printer</th><th>Labels</th><th>First</th><th>Last</th><th></th></tr></thead><tbody>${rows.map(([h, i]) => `<tr><td>${esc(h.time)}</td><td title="${esc(h.file)}">${esc(h.label)}${h.reprint ? ' (reprint)' : ''}</td><td>${esc(h.printer)}</td><td>${h.count}</td><td title="${esc(keyValues(h, h.first))}">${esc(keyValues(h, h.first))}</td><td title="${esc(keyValues(h, h.last))}">${esc(keyValues(h, h.last))}</td><td>${h.job ? `<button type="button" class="small" data-again="${i}">Reprint…</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+    ? `<table><thead><tr><th>Time</th><th>Label</th><th>Printer</th><th>By</th><th>Labels</th><th>First</th><th>Last</th><th></th></tr></thead><tbody>${rows.map(([h, i]) => `<tr><td>${esc(h.time)}</td><td title="${esc(h.file)}">${esc(h.label)}${h.version ? ` v${esc(h.version)}` : ''}${h.reprint ? ' (reprint)' : ''}</td><td>${esc(h.printer)}</td><td>${esc(h.by || '')}</td><td>${h.count}</td><td title="${esc(keyValues(h, h.first))}">${esc(keyValues(h, h.first))}</td><td title="${esc(keyValues(h, h.last))}">${esc(keyValues(h, h.last))}</td><td>${h.job ? `<button type="button" class="small" data-again="${i}">Reprint…</button>` : ''}</td></tr>`).join('')}</tbody></table>`
     : `<p class="hint" style="padding:6px">${history.length ? 'Nothing found.' : 'Nothing printed yet.'}</p>`;
 }
 export async function openHistory() {

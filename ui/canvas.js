@@ -38,7 +38,7 @@ export async function renderCanvas() {
     renderChecks();
     const L = state.label;
     if (res.errors.length) status(res.errors.join('  |  '), true);
-    else status(`${L.name}  ·  ${L.width_mm} × ${L.height_mm} mm  ·  ${L.objects.length} object${L.objects.length === 1 ? '' : 's'}${res.warnings.length ? `  ·  ${res.warnings.length} to check` : ''}${state.dirty ? '  ·  unsaved' : ''}${state.path ? '  ·  ' + state.path : ''}`);
+    else status(`${L.name}  ·  ${L.width_mm} × ${L.height_mm} mm  ·  ${L.objects.length} object${L.objects.length === 1 ? '' : 's'}${res.warnings.length ? `  ·  ${res.warnings.length} to check` : ''}${state.dirty ? '  ·  unsaved' : ''}${state.verText ? '  ·  ' + state.verText : ''}${state.path ? '  ·  ' + state.path : ''}`);
   } catch (e) {
     if (seq === renderSeq) status('Render failed: ' + why(e), true);
   }

@@ -146,6 +146,11 @@ pub struct RunRequest {
     /// Include cut lines, for print-and-cut machines.
     #[serde(default)]
     pub cut_lines: bool,
+    /// Who prints, and which version of the label, for the history.
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub version: String,
 }
 
 pub const MAX_RUN: u64 = 100_000;
@@ -409,6 +414,10 @@ pub struct PrintRecord {
     pub job: String,
     /// This was a reprint of that run.
     pub reprint: bool,
+    /// Who printed (a user, or the program that asked), and which version
+    /// of the label. Empty when unknown.
+    pub by: String,
+    pub version: String,
 }
 
 /// Bitmaps made and sent at a time, to keep long runs out of memory.
@@ -529,6 +538,8 @@ pub fn log_dialog_print(history: &Path, run: &RunRequest, file: &str, reprint_of
 }
 
 fn finish(history: &Path, mut rec: PrintRecord, run: &RunRequest, reprint_of: &str) -> Result<PrintRecord, String> {
+    rec.by = run.by.clone();
+    rec.version = run.version.clone();
     if reprint_of.is_empty() {
         // The labels are out; a run too big to keep must not look like a failed print.
         rec.job = save_job(history, run).unwrap_or_default();

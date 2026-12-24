@@ -54,7 +54,7 @@ fn print_file(offer: &Offer, path: &Path) -> Result<u64, String> {
     };
     let mut n = 0;
     for t in &tickets {
-        n += print_ticket(offer, t).map_err(|e| if n > 0 { format!("{e}\r\n{n} labels were printed before this.") } else { e })?.count;
+        n += print_ticket(offer, &Ticket { by: "Watched folder".into(), ..t.clone() }).map_err(|e| if n > 0 { format!("{e}\r\n{n} labels were printed before this.") } else { e })?.count;
     }
     Ok(n)
 }

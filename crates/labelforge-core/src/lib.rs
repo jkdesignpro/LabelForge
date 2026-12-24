@@ -17,6 +17,7 @@ pub mod sms_r1;
 pub mod status;
 pub mod text;
 pub mod vector;
+pub mod versions;
 
 pub use model::*;
 

@@ -12,7 +12,6 @@
 
 use crate::{odoo, Connection};
 use labelforge_core::api::{self, RunRecord};
-use labelforge_core::library;
 use labelforge_core::remote::{label_file, print_ticket, Offer, Ticket};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -110,7 +109,7 @@ fn field_names(conn: &Connection, model: &str) -> Result<BTreeSet<String>, Strin
 
 fn plan(rule: &Rule, offer: &Offer, fields: &BTreeSet<String>) -> Result<Plan, String> {
     let item = label_file(offer, &rule.label)?;
-    let label = library::read_label(Path::new(&item.path))?;
+    let label = labelforge_core::versions::for_print(offer.labels_dir.as_deref(), Path::new(&item.path), offer.approval)?.0;
     let fill = fill_lines(&rule.fill)?;
     let mut p = Plan { values: vec![("id".into(), "id".into())], copies_field: None, copies: 1, missing: vec![], usual: vec![] };
     for need in api::label_values(&label).0 {
@@ -296,7 +295,7 @@ impl Worker {
                     let seen = self.book.rules.get_mut(&key).unwrap();
                     seen.doing.insert(*id);
                     self.save()?;
-                    print_ticket(offer, &Ticket { label: rule.label.clone(), printer: rule.printer.clone(), records: vec![record], ..Default::default() }).map(|r| r.count)
+                    print_ticket(offer, &Ticket { label: rule.label.clone(), printer: rule.printer.clone(), records: vec![record], by: "Odoo rule".into(), ..Default::default() }).map(|r| r.count)
                 });
                 let seen = self.book.rules.get_mut(&key).unwrap();
                 seen.doing.remove(id);

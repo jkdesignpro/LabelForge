@@ -15,6 +15,7 @@
     <button data-act="open" title="Open (Ctrl+O)">Open</button>
     <button data-act="save" title="Save (Ctrl+S)">Save</button>
     <button data-act="saveas" title="Save under another name (Ctrl+Shift+S)">Save as</button>
+    <button data-act="versions" disabled>Versions…</button>
     <select id="exportfmt" title="Export"><option value="">Export…</option><option value="png">PNG (this label)</option><option value="pdf">PDF (print run)</option><option value="svg">SVG (this label)</option><option value="svgcut">SVG with cut lines</option></select>
     <span class="sep"></span>
     <button data-act="undo" title="Undo (Ctrl+Z)">Undo</button>
@@ -27,8 +28,9 @@
     <span class="grow"></span>
     <button data-act="station" title="Big, simple screen for the people who print">Print station</button>
     <button data-act="history" title="Print history and reprints">History</button>
-    <button data-act="printers" title="Set up label printers">Printers…</button>
-    <button data-act="settings" title="Folders, sharing, counters">Settings…</button>
+    <button data-act="printers" data-need="admin" title="Set up label printers">Printers…</button>
+    <button data-act="settings" data-need="admin" title="Folders, users, sharing, counters">Settings…</button>
+    <button id="userbtn" hidden></button>
     <button data-act="print" class="primary" title="Print (Ctrl+P)">Print…</button>
   </header>
 
@@ -215,7 +217,7 @@
 <dialog id="startdlg" class="wide">
   <form method="dialog">
     <h2>New label</h2>
-    <div class="startcols"><div><h3>Make a</h3><div id="makerbtns"></div><h3>Start from</h3><div id="tplgrid"></div></div><div><h3>Recent</h3><ul id="recent"></ul></div></div>
+    <div class="startcols"><div><h3>Make a</h3><div id="makerbtns"></div><h3>Start from</h3><div id="tplgrid"></div></div><div><h3>Recent</h3><ul id="recent"></ul><h3>Labels folder</h3><input id="shopfind" type="search" placeholder="Find a label…" autocomplete="off"><ul id="shoplabels"></ul></div></div>
     <menu><button type="button" id="savetpl" title="Keep the label you are working on as a template">Save this label as a template</button><button value="cancel">Close</button></menu>
   </form>
 </dialog>
@@ -232,12 +234,56 @@
   <form method="dialog" class="form">
     <h2>Settings</h2>
     <h3>Folders</h3><div id="setfolders"></div>
+    <h3>Users</h3><div id="setusers"></div>
+    <h3>Label versions</h3><div id="setversions"></div>
     <h3>Sharing and automation</h3><div id="setshare"></div>
     <h3>Odoo</h3><div id="setodoo"></div><div id="setrules"></div><div id="watchlog" class="datapreview"></div>
     <h3>Counters</h3><div id="setcounters"></div>
     <p id="setabout" class="hint"></p>
     <p id="seterr" class="err"></p>
     <menu><button type="button" id="setsave" class="primary">Save</button><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="logindlg">
+  <form id="loginform" class="form">
+    <h2>LabelForge</h2>
+    <label>Name <select id="loginname"></select></label>
+    <label>Password <input id="loginpass" type="password" autocomplete="current-password"></label>
+    <p id="loginerr" class="err"></p>
+    <menu><button id="logingo" class="primary">Log in</button></menu>
+  </form>
+</dialog>
+
+<dialog id="userdlg">
+  <form method="dialog" class="form">
+    <h2>You</h2>
+    <p id="userwho"></p>
+    <h3>Change your password</h3>
+    <label>Old password <input id="pwold" type="password" autocomplete="current-password"></label>
+    <label>New password <input id="pwnew" type="password" autocomplete="new-password"></label>
+    <label>New password again <input id="pwagain" type="password" autocomplete="new-password"></label>
+    <p id="usererr" class="err"></p>
+    <menu><button type="button" id="userout">Log out</button><button type="button" id="pwsave">Change password</button><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="edituserdlg">
+  <form method="dialog" class="form">
+    <h2>User</h2>
+    <div id="edituserfields"></div>
+    <p id="euerr" class="err"></p>
+    <menu><button type="button" id="eudel">Remove</button><button type="button" id="eusave" class="primary">OK</button><button value="cancel">Cancel</button></menu>
+  </form>
+</dialog>
+
+<dialog id="verdlg" class="wide">
+  <form method="dialog">
+    <h2 id="vertitle">Versions</h2>
+    <p id="verstate" class="hint"></p>
+    <div class="vercols"><div id="verlist" class="datapreview"></div><div id="verside"></div></div>
+    <p id="vererr" class="err"></p>
+    <menu><button value="cancel">Close</button></menu>
   </form>
 </dialog>
 
