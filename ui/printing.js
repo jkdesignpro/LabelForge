@@ -320,7 +320,8 @@ $('#prndel').onclick = async () => {
 // ---------- print history ----------
 let history = [];
 // Values that change within the run say the most, so they come first.
-const keyValues = (h, v) => Object.entries(v || {}).sort(([a], [b]) => (h.first?.[a] === h.last?.[a]) - (h.first?.[b] === h.last?.[b])).slice(0, 4).map(([k, x]) => `${k}=${x}`).join(', ');
+// The batch values say nothing when the run was one batch.
+const keyValues = (h, v) => Object.entries(v || {}).filter(([k]) => !/^batch_(no|of|labels|pos)$/.test(k) || (h.first?.batch_of ?? '1') !== '1').sort(([a], [b]) => (h.first?.[a] === h.last?.[a]) - (h.first?.[b] === h.last?.[b])).slice(0, 4).map(([k, x]) => `${k}=${x}`).join(', ');
 function renderHistory() {
   const q = $('#histfind').value.trim().toLowerCase();
   const rows = history.map((h, i) => [h, i]).filter(([h]) => !q || JSON.stringify([h.time, h.label, h.file, h.printer, h.by, h.first, h.last, h.note]).toLowerCase().includes(q));

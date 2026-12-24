@@ -199,9 +199,13 @@ dialog.wide { width: min(860px, 94vw); }
 #queuelist tbody tr { cursor: default; }
 #queuelist td.why { max-width: 330px; white-space: normal; }
 #queuelist tr.stuck td.why { color: var(--err); }
-#queuelist td:last-child { display: flex; gap: 4px; max-width: none; overflow: visible; }
+#queuelist td:last-child { max-width: none; overflow: visible; text-align: right; }
+#queuelist td:last-child > * { margin-left: 4px; }
+#setmail .row span { white-space: nowrap; }
 #queuelist select.small { width: auto; padding: 1px 4px; font-size: 12px; }
 #histlist .note { color: #d08a00; font-weight: bold; }
+/* Room for the Reprint button without scrolling sideways. */
+#histlist td:nth-child(6), #histlist td:nth-child(7) { max-width: 165px; }
 #pfrom, #pto { flex: 1; }
 .btnrow { margin: 4px 0 4px 98px; display: flex; gap: 8px; align-items: center; }
 .startcols { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 16px; }

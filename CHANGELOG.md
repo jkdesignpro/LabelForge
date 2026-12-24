@@ -39,6 +39,8 @@ What happens when a printer cannot print.
   reason.
 - The print history shows a `*` at the printer when there is something to
   say about the print: point at it to read what.
+- The print history leaves out the batch values of a run that was one batch,
+  and the *Reprint* button is in view without scrolling sideways.
 
 ### Credits
 - Emails are sent with [lettre](https://lettre.rs) (MIT licence).
