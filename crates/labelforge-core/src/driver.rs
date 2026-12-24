@@ -308,7 +308,7 @@ mod win {
                         if StartPage(dc) <= 0 {
                             return Err(last_error("Printer page"));
                         }
-                        draw(dc, &d, dpi, origin);
+                        draw(dc, &d, dpi, origin, NUDGE);
                         if EndPage(dc) <= 0 { Err(last_error("Printer page")) } else { Ok(()) }
                     });
                     if result.is_err() {
@@ -328,6 +328,8 @@ mod win {
         }
     }
 
+    const NUDGE: f32 = 0.0;
+
     /// Steps per device dot, so outlines keep more detail than whole dots.
     const FINE: f64 = 16.0;
 
@@ -335,7 +337,7 @@ mod win {
         c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16
     }
 
-    pub unsafe fn draw(dc: Hdc, d: &Drawing, dpi: (f64, f64), origin: (i32, i32)) {
+    pub unsafe fn draw(dc: Hdc, d: &Drawing, dpi: (f64, f64), origin: (i32, i32), nudge: f32) {
         const GM_ADVANCED: i32 = 2;
         const RGN_AND: i32 = 1;
         let k = (dpi.0 / 25.4 * FINE, dpi.1 / 25.4 * FINE);
@@ -344,7 +346,7 @@ mod win {
         SetGraphicsMode(dc, GM_ADVANCED);
         let fine = |dc| {
             let s = (1.0 / FINE) as f32;
-            SetWorldTransform(dc, &XForm { m11: s, m12: 0.0, m21: 0.0, m22: s, dx: -origin.0 as f32, dy: -origin.1 as f32 });
+            SetWorldTransform(dc, &XForm { m11: s, m12: 0.0, m21: 0.0, m22: s, dx: -origin.0 as f32 - nudge, dy: -origin.1 as f32 - nudge });
         };
         fine(dc);
         let trace = |path: &Path| {
@@ -460,36 +462,58 @@ mod win {
             let d = vector::drawing(&svg, dpi).unwrap();
             let want = crate::raster::pixmap(&svg.replace("#ff00ff", "none"), dpi).unwrap();
             let (w, h) = (want.width(), want.height());
-            let mut got = Pixmap::new(w, h).unwrap();
-            let mut magenta = 0;
-            unsafe {
-                let dc = CreateCompatibleDC(null_mut());
-                let info = BitmapHeader { size: 40, width: w as i32, height: -(h as i32), planes: 1, bits: 32, compression: 0, image_size: 0, x_ppm: 0, y_ppm: 0, used: 0, important: 0 };
-                let mut bits = null_mut();
-                let bmp = CreateDIBSection(dc, &info, 0, &mut bits, null_mut(), 0);
-                assert!(!bmp.is_null());
-                let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-                px.fill(0x00ff_ffff);
-                let old = SelectObject(dc, bmp);
-                draw(dc, &d, (dpi, dpi), (0, 0));
-                for (out, p) in got.pixels_mut().iter_mut().zip(px.iter()) {
-                    let mut c = [(p >> 16) as u8, (p >> 8) as u8, *p as u8];
-                    if c == [255, 0, 255] {
-                        magenta += 1;
-                        c = [255; 3];
+            let paint = |nudge: f32| {
+                let mut got = Pixmap::new(w, h).unwrap();
+                let mut magenta = 0;
+                unsafe {
+                    let dc = CreateCompatibleDC(null_mut());
+                    let info = BitmapHeader { size: 40, width: w as i32, height: -(h as i32), planes: 1, bits: 32, compression: 0, image_size: 0, x_ppm: 0, y_ppm: 0, used: 0, important: 0 };
+                    let mut bits = null_mut();
+                    let bmp = CreateDIBSection(dc, &info, 0, &mut bits, null_mut(), 0);
+                    assert!(!bmp.is_null());
+                    let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+                    px.fill(0x00ff_ffff);
+                    let old = SelectObject(dc, bmp);
+                    draw(dc, &d, (dpi, dpi), (0, 0), nudge);
+                    for (out, p) in got.pixels_mut().iter_mut().zip(px.iter()) {
+                        let mut c = [(p >> 16) as u8, (p >> 8) as u8, *p as u8];
+                        if c == [255, 0, 255] {
+                            magenta += 1;
+                            c = [255; 3];
+                        }
+                        *out = PremultipliedColorU8::from_rgba(c[0], c[1], c[2], 255).unwrap();
                     }
-                    *out = PremultipliedColorU8::from_rgba(c[0], c[1], c[2], 255).unwrap();
+                    SelectObject(dc, old);
+                    DeleteObject(bmp);
+                    DeleteDC(dc);
                 }
-                SelectObject(dc, old);
-                DeleteObject(bmp);
-                DeleteDC(dc);
+                (got, magenta)
+            };
+            // How dark the page is, and where it differs, for each nudge.
+            let dark = |p: &Pixmap| p.pixels().iter().map(|x| 255 - x.green() as u64).sum::<u64>() / 255;
+            let mut report = format!("normal renderer: {} dark dots\n", dark(&want));
+            for n in [0.0, 0.25, 0.5, 0.75] {
+                let (g, _) = paint(n);
+                report += &format!("nudge {n}: {:.2}% differs, {} dark dots\n", crate::vector::tests::difference(&g, &want) * 100.0, dark(&g));
             }
+            let (got, magenta) = paint(NUDGE);
             // The cut line is one dot wide all round the 98 x 48 mm outline.
             let round = 2.0 * (98.0 + 48.0) / 25.4 * dpi;
             assert!((magenta as f64 / round - 1.0).abs() < 0.05, "{magenta} cut dots, expected about {round}");
             // GDI has no soft edges, so edge pixels differ a little.
             let diff = crate::vector::tests::difference(&got, &want);
-            assert!(diff < 0.02, "{:.2}% differs", diff * 100.0);
+            if diff >= 0.02 {
+                for y in 0..40 {
+                    for x in 0..100 {
+                        let cell = |p: &Pixmap| (0..h / 40).flat_map(|j| (0..w / 100).map(move |i| (i, j))).filter(|(i, j)| p.pixel(x * w / 100 + i, y * h / 40 + j).is_some_and(|c| c.green() < 128)).count() as i32;
+                        let v = cell(&got) - cell(&want);
+                        report.push(if v > 8 { '+' } else if v < -8 { '-' } else { '.' });
+                    }
+                    report.push('\n');
+                }
+            }
+            assert!(diff < 0.02, "{:.2}% differs\n{report}", diff * 100.0);
+            eprintln!("{report}");
         }
 
         /// Print to a file through a real driver, where Windows has one.

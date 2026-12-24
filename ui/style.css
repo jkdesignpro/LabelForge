@@ -121,7 +121,7 @@ details.rules summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .viewbar label { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 .viewbar select, .addgrid select, .toolbar select { font: inherit; padding: 2px 4px; border: 1px solid var(--line); border-radius: 2px; background: #fff; }
 .addgrid select { padding: 4px 5px; }
-.toolbar select { background: #3a3a3a; color: #eee; border-color: #555; padding: 4px; }
+.toolbar select { appearance: none; background: #3a3a3a; color: #eee; border-color: #555; padding: 4px 9px; }
 #grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgba(31, 95, 168, .22) 1px, transparent 1px), linear-gradient(to bottom, rgba(31, 95, 168, .22) 1px, transparent 1px); }
 .guide { position: absolute; pointer-events: none; }
 .guide.x { top: -14px; bottom: -14px; border-left: 1px solid #d0267d; }
