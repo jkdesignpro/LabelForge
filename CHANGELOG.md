@@ -37,6 +37,8 @@ Any Odoo, and a round of fixes and comforts.
 - Lines with nothing in them in a CSV file or a typed list became records.
 - A label file with objects without an id, or with the same id twice, could
   not be edited properly.
+- Windows: two prints taking a number from one counter at the same moment
+  could fail with "Cannot lock counter ... Access is denied".
 - "1 objects" in the status bar.
 - The serial number in the part tag example sat at the top of its black box.
 

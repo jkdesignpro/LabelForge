@@ -53,6 +53,11 @@ fn lock(dir: &Path, name: &str) -> Result<Lock, String> {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+            // Windows says "access denied" for a moment while another print
+            // removes its lock. A folder that really cannot be written stays so.
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && start.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             Err(e) => return Err(format!("Cannot lock counter '{name}' in {}: {e}", dir.display())),
         }
     }
