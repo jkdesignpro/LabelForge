@@ -1,6 +1,6 @@
 [package]
 name = "labelforge-data"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 description = "LabelForge data sources: CSV, Excel/ODS, SQLite, PostgreSQL, MySQL, SQL Server, ODBC and Odoo"

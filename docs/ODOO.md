@@ -117,6 +117,8 @@ there, and serial numbers made by LabelForge are not written back as lots.
 
 ## Good to know
 
+- With **Print only approved labels** in the settings of LabelForge, Odoo
+  prints the newest approved version of a label; see [USERS.md](USERS.md).
 - Values are read, and numbers written, with the rights of the person who
   prints.
 - No label prints twice because of a lost connection. If LabelForge stops in

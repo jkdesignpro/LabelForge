@@ -2,6 +2,37 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.7.0] - 2026-12-24
+
+Who may do what, what a label was before, and tables.
+
+### Added
+- **Users** with passwords and four roles: operator (prints at the print
+  station), designer, approver and administrator. Log out by hand or after a
+  time without use. The print history says who printed. See docs/USERS.md,
+  also for what this does not protect against.
+- **Label versions**: every save of a label in the labels folder is kept.
+  *Versions…* shows who saved what and when, a picture, what changed since
+  the version before, and brings an old version back.
+- **Approval**: an approver approves a version. With *Print only approved
+  labels*, the print station, Odoo, the watched folder and other programs
+  print the newest approved version, whatever was changed since. *Approved
+  by someone else* asks for a second person.
+- **Tables**: a grid of cells with variables, column widths and alignment, a
+  heading row, and rows that grow with their text.
+- **Lists**: a text with a bullet, dash or number for each line, and wrapped
+  lines indented under their own text.
+- **PDF pages as pictures**: *Picture…* takes a PDF and asks for the page. It
+  comes in as a drawing, sharp at any size. A variable picture file can be a
+  PDF too.
+- Template *Box contents*, with a table and a list.
+- *New…* lists the labels of the labels folder, to open them from there.
+- The print history shows the version of the label that was printed.
+
+### Fixed
+- After typing in a text field of the properties, the first click on another
+  field did nothing.
+
 ## [0.6.0] - 2026-12-24
 
 Any Odoo, and a round of fixes and comforts.

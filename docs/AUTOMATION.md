@@ -23,6 +23,11 @@ Choose a **labels folder** in Settings. Every `.lfl` file in it can be printed
 by its name, e.g. `Part tag`, or `Stores/Part tag` in a sub-folder. The same
 folder feeds the print station.
 
+With **Print only approved labels** in Settings, printing by name prints the
+newest approved version of the label, and refuses a label that has none; see
+[USERS.md](USERS.md). The print history shows what asked for each run
+(*Another program*, *Watched folder*, *Odoo*).
+
 ## Print over HTTP
 
 Turn on *Share printers*. Send the access key with every request.

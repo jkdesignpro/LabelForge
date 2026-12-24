@@ -1,6 +1,6 @@
 {
   "name": "labelforge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "description": "LabelForge label designer. npm is only used to run the Tauri build tool.",

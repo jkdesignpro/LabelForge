@@ -45,7 +45,9 @@ PDF" when it is installed.
 moving and resizing, copy and paste, layers, symbols, SMS-R1 labels, printer
 setup, printing a range to a pretend printer, history and reprint, data, the
 print station, Odoo jobs and rules, the label makers, undo, renaming,
-right-click, exports and recovery after a crash. `LF_ONLY=makers` runs only the tests with that word in their name.
+right-click, versions and approval, logging in with each role, tables and
+lists, a PDF made by the browser as a picture, exports and recovery after a
+crash. `LF_ONLY=makers` runs only the tests with that word in their name.
 
 ```sh
 cargo build -p labelforge-dev && node tools/ui-test.cjs
@@ -62,7 +64,7 @@ printer, with the button and with rules, and removes the containers again
 cargo build -p labelforge-dev && tools/odoo-test.sh
 ```
 
-Result on 2026-12-24 (0.6.0): all passed on Odoo 20.0 Community.
+Result on 2026-12-24 (0.7.0): all passed on Odoo 20.0 Community.
 
 ## Live database tests
 

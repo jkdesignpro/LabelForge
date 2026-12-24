@@ -13,17 +13,18 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.6
+## What works in 0.7
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
-  sheet stock (several labels per page, skip used positions); 17 templates to
+  sheet stock (several labels per page, skip used positions); 18 templates to
   start from, plus your own.
 - **Label makers** for pipe markers (ASME A13.1, DIN 2403, BS 1710), chemical
   labels (GHS/CLP, 24 languages), safety signs, lockout tags, wire and cable
   labels and terminal strips; see [docs/MAKERS.md](docs/MAKERS.md).
 - **Objects**: text (wrap, shrink-to-fit, rich text, alignment, inverse,
-  curved round a circle), rectangle, ellipse, line, 17 ready-made shapes, any
-  outline from an SVG file, pictures (embedded or a file path with variables),
+  curved round a circle, bullet and numbered lists), tables, rectangle,
+  ellipse, line, 17 ready-made shapes, any outline from an SVG file, pictures
+  (embedded, a page of a PDF, or a file path with variables),
   and 56 barcode types including QR, Data Matrix, GS1-128, GS1 DataBar,
   PDF417, Aztec and postal codes. Bars are snapped to whole printer dots.
 - **Symbols**: 90 built-in (GHS diamonds, safety, protective equipment, handling, shop,
@@ -59,6 +60,10 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   20, also Odoo Online on the Custom plan; see [docs/ODOO.md](docs/ODOO.md).
 - **Print station**: a big, simple screen for the people who print. Pick a
   label, scan a record, print. Labels cannot be changed there.
+- **Users, versions and approval**: users with passwords and roles; every
+  save of a label in the labels folder kept as a version, with what changed;
+  production prints only what an approver approved; see
+  [docs/USERS.md](docs/USERS.md).
 - **Sharing and automation**: use the printers of another computer, print from
   your own software over HTTP, or by dropping a CSV or JSON file in a folder;
   see [docs/AUTOMATION.md](docs/AUTOMATION.md).
@@ -175,7 +180,8 @@ decoder; see [docs/TESTING.md](docs/TESTING.md).
 The icon library is [Material Design Icons](https://pictogrammers.com/library/mdi/)
 7.4.47 by the Pictogrammers (Apache License 2.0, see
 [ui/icons-LICENSE.txt](ui/icons-LICENSE.txt)), without its company logos.
-Barcodes are made by [Zint](https://zint.org.uk) (BSD licence). The hazard
+Barcodes are made by [Zint](https://zint.org.uk) (BSD licence). PDF pages are
+read by [hayro](https://github.com/LaurenzV/hayro) (Apache 2.0 or MIT). The hazard
 statements are © European Union, CC BY 4.0 (see
 [ui/hp/LICENSE.txt](ui/hp/LICENSE.txt)), and the GHS diamonds are artwork of
 the UNECE. The other safety pictures are general pictograms, not certified ISO
