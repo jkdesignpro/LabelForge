@@ -76,6 +76,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   await test('templates open and none has a problem', async () => {
     await p.click('[data-act=new]');
+    await p.waitForSelector('#tplgrid button');
     const names = await p.$$eval('#tplgrid button b', (l) => l.map((x) => x.textContent));
     assert(names.length >= 15, `${names.length} templates`);
     await p.waitForFunction((n) => document.querySelectorAll('#tplgrid .thumb svg').length === n, names.length, { timeout: 30000 });
