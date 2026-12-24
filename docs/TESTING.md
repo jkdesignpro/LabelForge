@@ -38,6 +38,14 @@ against a stand-in mail server in the test: not encrypted, with STARTTLS and
 with TLS, with a log-in, and refusing a certificate that is not trusted. Not tried: a real printer that
 says it is out of labels, and a real mail server.
 
+0.10 adds: the lines that Mettler Toledo, A&D and Ohaus scales send (from
+their manuals), units and rounding, a stand-in scale on the network that is
+asked until the weight is stable, one that sends by itself, a serial port (a
+pair of pretend ports, on Linux and macOS only), a label weighed when it
+prints, and forms: answers checked and made ready, which labels print and how
+many, nothing printed when one label of a form cannot print. Not tried: a
+real scale.
+
 ### The Windows parts on Linux
 
 With `mingw-w64` and `wine` the Windows printing code runs without Windows
@@ -57,7 +65,7 @@ PDF" when it is installed.
 `tools/ui-test.cjs` uses the whole interface in a real browser: templates,
 moving and resizing, copy and paste, layers, symbols, SMS-R1 labels, printer
 setup, printing a range to a pretend printer, history and reprint, data, the
-print station, Odoo jobs and rules, the label makers, undo, renaming,
+print station, Odoo jobs and rules, scales, forms, the label makers, undo, renaming,
 right-click, versions and approval, logging in with each role, tables and
 lists, sides and batches, a PDF made by the browser as a picture, exports and
 recovery after a crash. `LF_ONLY=makers` runs only the tests with that word in
@@ -138,3 +146,4 @@ scan the barcodes with a phone or scanner. Record the result here.
 | | 0.4.0 | Godex RT863i (600 dpi) | Godex (EZPL); ZPL emulation; driver | not yet tested |
 | | 0.4.0 | Rebo SMS-R1 | Rebo's Windows driver, see [SMS-R1.md](SMS-R1.md) | not yet tested |
 | | 0.4.0 | any TSPL printer | Direct TSPL | not yet tested |
+| | 0.10.0 | any weighing scale | Network or serial port, see [SCALES.md](SCALES.md) | not yet tested |

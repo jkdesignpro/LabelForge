@@ -11,6 +11,7 @@ import { openSettings, openStart, openSymbols, recolour, renderStockName } from 
 import { currentRecord, loadConnections, loadData, renderDataPanel, runRecords } from './data.js';
 import { loadPrinters, openHistory, openPrint, openPrinters } from './printing.js';
 import { closeStation, openStation } from './station.js';
+import { openForms } from './forms.js';
 import { can, onLogin, signIn } from './users.js';
 import { openVersions, setVersionHooks, versionsOpened, versionsSaved } from './versions.js';
 import { renderParts, usesParts } from './parts.js';
@@ -568,7 +569,7 @@ export function renderVars() {
     if (v.source === 'prompt') {
       const r = v.rules || {};
       h += inp('Question', 'prompt', v.prompt) + inp('Default', 'default', v.default);
-      h += `<details class="rules"><summary>Input rules${r.required || r.allowed || r.max_len || (r.options || []).length ? ' (set)' : ''}</summary>
+      h += `<details class="rules" ${r.scale ? 'open' : ''}><summary>Input rules${r.scale ? ' (from a scale)' : r.required || r.allowed || r.max_len || (r.options || []).length ? ' (set)' : ''}</summary>
         <label class="check">Required <input type="checkbox" data-r="required" ${r.required ? 'checked' : ''}></label>
         <label class="check">Upper case <input type="checkbox" data-r="uppercase" ${r.uppercase ? 'checked' : ''}></label>
         <label>Min length <input type="number" min="0" data-r="min_len" value="${r.min_len || 0}"></label>
@@ -580,6 +581,11 @@ export function renderVars() {
         <label>Max value <input data-r="max" value="${esc(r.max || '')}"></label>
         <label class="check">Start with the last value <input type="checkbox" data-r="remember" ${r.remember ? 'checked' : ''}></label>
         <label>Pick list <input data-r="options" value="${esc((r.options || []).join(', '))}" placeholder="303, 304, 316"></label>
+        <label>From a scale <select data-r="scale">${[['', 'No, typed'], ['*', 'The first scale'], ...[...new Set([...state.scales, r.scale].filter((n) => n && n !== '*'))].map((n) => [n, n])]
+          .map(([k, t]) => `<option value="${esc(k)}" ${k === (r.scale || '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        ${r.scale ? `<label>Weight in <select data-r="scale_unit">${[['', 'As the scale says'], ['g', 'g'], ['kg', 'kg'], ['mg', 'mg'], ['t', 't'], ['lb', 'lb'], ['oz', 'oz']].map(([k, t]) => `<option value="${k}" ${k === (r.scale_unit || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Decimals <select data-r="scale_decimals">${[['', 'As the scale says'], ...[0, 1, 2, 3, 4].map((n) => [n, n])].map(([k, t]) => `<option value="${k}" ${String(k) === String(r.scale_decimals ?? '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <p class="hint">The weight is read when the label is printed. The default above is only a sample for the designer. Min and max value refuse a weight outside them. Scales are set up in Settings.</p>` : ''}
       </details>`;
     }
     if (v.source === 'serial') h += inp('Pattern', 'pattern', v.pattern) + inp('Start', 'start', v.start ?? 1, 'number') + inp('Step', 'step', v.step ?? 1, 'number');
@@ -613,6 +619,8 @@ export function renderVars() {
           if (r === 'min_len' || r === 'max_len') val = Math.max(0, parseInt(val, 10) || 0);
           if (r === 'options') val = val.split(',').map((x) => x.trim()).filter(Boolean);
           vv.rules[r] = val;
+          if (r === 'scale_decimals') { if (val === '') delete vv.rules[r]; else vv.rules[r] = +val; }
+          if (r === 'scale' && !val) { delete vv.rules.scale_unit; delete vv.rules.scale_decimals; }
           return;
         }
         let val = e.target.value;
@@ -630,7 +638,7 @@ export function renderVars() {
         if (k === 'source') l.variables[i] = { name: vv.name, source: val, ...defaultsFor(val) };
         else vv[k] = val;
       });
-      if (k === 'source' || r === 'allowed') { document.activeElement.blur(); renderVars(); }
+      if (k === 'source' || r === 'allowed' || r === 'scale') { document.activeElement.blur(); renderVars(); }
     });
     d.querySelector('[data-vdel]').onclick = () => { mutate((l) => l.variables.splice(i, 1)); renderVars(); };
     box.appendChild(d);
@@ -1061,6 +1069,7 @@ const actions = {
   front: () => reorder(1), back: () => reorder(-1),
   print: () => openPrint(),
   station: openStation,
+  forms: openForms,
   versions: openVersions,
   printers: () => openPrinters(state.printers[0]?.name || ''),
   history: openHistory,

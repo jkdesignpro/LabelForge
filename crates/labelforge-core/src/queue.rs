@@ -69,12 +69,14 @@ pub struct Route {
     /// A printer of this computer by its name, ready to print on.
     pub find: Find,
     pub notice: Tell,
+    /// Reads a scale of this computer; `None` = it has none.
+    pub weigh: Option<api::Weigh>,
 }
 
 impl Route {
     /// Prints, and nothing else: no backup printers, no queue.
     pub fn plain(history: &Path) -> Route {
-        Route { history: history.into(), queue: PathBuf::new(), find: Arc::new(|_| None), notice: Arc::new(|_| {}) }
+        Route { history: history.into(), queue: PathBuf::new(), find: Arc::new(|_| None), notice: Arc::new(|_| {}), weigh: None }
     }
 }
 
@@ -228,6 +230,9 @@ pub fn print(route: &Route, req: &DirectRequest, file: &str, reprint_of: &str) -
     let mut req = req.clone();
     if req.run.at.is_none() {
         req.run.at = Some(api::time_now());
+    }
+    if let Some(weigh) = &route.weigh {
+        api::fill_weights(&mut req.run, weigh)?;
     }
     let p = &req.printer;
     let holds = p.hold && !route.queue.as_os_str().is_empty();
@@ -384,6 +389,7 @@ mod tests {
                 queue: self.dir.join("queue"),
                 find: Arc::new(move |n| printers.lock().unwrap().iter().find(|p| p.name == n).cloned()),
                 notice: Arc::new(move |n| notices.lock().unwrap().push(n.clone())),
+                weigh: None,
             }
         }
 

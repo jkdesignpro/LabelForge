@@ -10,6 +10,7 @@ pub mod app;
 pub mod odoo;
 pub mod odoo_jobs;
 pub mod odoo_watch;
+pub mod scales;
 mod sql;
 pub mod users;
 pub mod watch;

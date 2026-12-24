@@ -13,7 +13,7 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.9
+## What works in 0.10
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
   sheet stock (several labels per page, skip used positions); 20 templates to
@@ -67,6 +67,12 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   20, also Odoo Online on the Custom plan; see [docs/ODOO.md](docs/ODOO.md).
 - **Print station**: a big, simple screen for the people who print. Pick a
   label, scan a record, print. Labels cannot be changed there.
+- **Forms**: build your own print screen for the print station, with fields,
+  pick lists, big buttons, tick boxes, dates and weights, that prints one or
+  more labels with the answers; see [docs/FORMS.md](docs/FORMS.md).
+- **Scales**: a weight from a scale on the network or a serial port goes
+  onto the label, with a Weigh button or by itself when the label prints;
+  see [docs/SCALES.md](docs/SCALES.md).
 - **Users, versions and approval**: users with passwords and roles; every
   save of a label in the labels folder kept as a version, with what changed;
   production prints only what an approver approved; see
@@ -79,7 +85,7 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 **NOT PROVEN** on real hardware or servers yet: the Rebo SMS-R1, EZPL, TSPL,
 cutter/peel modes, RFID, Godex printers through ZPL emulation, printing both
 sides through a printer driver, asking a printer if it is ready before a job,
-email alerts against a real mail server, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
+email alerts against a real mail server, weighing scales, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
 
 ## Install
 
@@ -128,7 +134,8 @@ Run in development mode with `npm run dev`.
    *System print dialog* works with any printer: set the paper size to your
    label size.
 6. For the people who only print: choose the **labels folder** in
-   **Settings…**, save labels there, and open **Print station**.
+   **Settings…**, save labels there, and open **Print station**. With
+   **Forms…** you make a print screen of your own for it.
 
 Sheet labels: pick the stock with the **…** button next to *Stock* on the left.
 Always print one test sheet on plain paper and hold it against the labels.
@@ -171,7 +178,7 @@ number and material asked at print time, today's date, a Code 128 serial
 | `tools` | Barcode and interface tests, icon library builder. |
 | `odoo` | The two Odoo apps: labels, and labels for manufacturing. |
 | `examples` | Example labels. |
-| `docs` | Plan/roadmap, makers, Odoo, SMS-R1, automation and testing notes. |
+| `docs` | Plan/roadmap, makers, Odoo, SMS-R1, scales, forms, automation and testing notes. |
 
 ## Testing
 
@@ -189,7 +196,8 @@ The icon library is [Material Design Icons](https://pictogrammers.com/library/md
 7.4.47 by the Pictogrammers (Apache License 2.0, see
 [ui/icons-LICENSE.txt](ui/icons-LICENSE.txt)), without its company logos.
 Barcodes are made by [Zint](https://zint.org.uk) (BSD licence). PDF pages are
-read by [hayro](https://github.com/LaurenzV/hayro) (Apache 2.0 or MIT). The hazard
+read by [hayro](https://github.com/LaurenzV/hayro) (Apache 2.0 or MIT). Serial ports
+are opened by [serialport](https://github.com/serialport/serialport-rs) (MPL 2.0). The hazard
 statements are © European Union, CC BY 4.0 (see
 [ui/hp/LICENSE.txt](ui/hp/LICENSE.txt)), and the GHS diamonds are artwork of
 the UNECE. The other safety pictures are general pictograms, not certified ISO

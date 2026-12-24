@@ -4,11 +4,13 @@
 
 import { $, $$, call, esc, remember, state, status, why } from './core.js';
 import { recordCopies } from './data.js';
+import { runForm } from './forms.js';
 import { openSettings } from './library.js';
 import { printerOptions, promptFields, promptValues, reserve, send, waited } from './printing.js';
+import { weighAll, withSamples } from './scales.js';
 import { can, logOut, session } from './users.js';
 
-let labels = [];
+let labels = [], forms = [], formPath = '';
 let job = null; // { path, label, data, row, counters }
 const box = $('#station');
 const say = (t, kind = '') => { const m = $('#stmsg'); m.textContent = t; m.className = kind; };
@@ -20,10 +22,10 @@ export async function openStation() {
   $('#stexit').onclick = () => { if (!can('designer')) { logOut(); return; } closeStation(); };
   $('#stfull').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen?.().catch(() => {}));
   $('#stfind').oninput = renderList;
-  job = null;
+  job = null; formPath = '';
   $('#stjob').innerHTML = '<p class="big">Choose a label on the left.</p>';
-  try { labels = await call('list_labels'); } catch (e) {
-    labels = [];
+  try { labels = await call('list_labels'); forms = await call('list_forms'); } catch (e) {
+    labels = []; forms = [];
     $('#stjob').innerHTML = `<p class="big">${esc(why(e))}</p>${can('admin') ? '<button class="huge" id="stset">Open Settings</button>' : ''}`;
     if ($('#stset')) $('#stset').onclick = () => openSettings(openStation);
   }
@@ -37,8 +39,12 @@ export function closeStation() {
 }
 function renderList() {
   const q = $('#stfind').value.trim().toLowerCase();
-  const list = labels.filter((l) => !q || `${l.group} ${l.name}`.toLowerCase().includes(q));
+  const has = (l) => !q || `${l.group} ${l.name}`.toLowerCase().includes(q);
+  const list = labels.filter(has);
   let group = null, h = '';
+  // Forms first: they are made for this screen.
+  const mine = forms.filter(has);
+  if (mine.length) h += '<h4>Forms</h4>' + mine.map((f) => `<button data-form="${esc(f.path)}" class="${formPath === f.path ? 'on' : ''}">${esc(f.name)}${f.group ? `<small>${esc(f.group)}</small>` : ''}</button>`).join('') + (list.some((l) => !l.group) ? '<h4>Labels</h4>' : '');
   for (const l of list) {
     if (l.group !== group) { group = l.group; if (group) h += `<h4>${esc(group)}</h4>`; }
     h += `<button data-path="${esc(l.path)}" class="${job?.path === l.path ? 'on' : ''} ${l.approved === false ? 'off' : ''}">${esc(l.name)}${l.approved === false ? '<small>not approved</small>' : ''}</button>`;
@@ -46,12 +52,20 @@ function renderList() {
   $('#stlist').innerHTML = h || '<p class="hint">No labels here.</p>';
 }
 box.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-path]');
+  const b = e.target.closest('[data-path]'), f = e.target.closest('[data-form]');
   if (b) pick(b.dataset.path);
+  if (f) pickForm(f.dataset.form);
 });
+async function pickForm(path) {
+  say('');
+  job = null; formPath = path;
+  renderList();
+  try { await runForm($('#stjob'), path, say); } catch (e) { formPath = ''; $('#stjob').innerHTML = ''; say(why(e), 'err'); renderList(); }
+}
 
 async function pick(path) {
   say('');
+  formPath = '';
   try {
     const { label, version } = await call('label_for_print', { path });
     job = { path, label, version, data: null, row: null, counters: {} };
@@ -128,7 +142,7 @@ async function preview(quiet = false) {
   try {
     const L = job.label;
     if (L.variables.some((v) => v.source === 'global')) job.counters = await call('peek_counters', { label: L });
-    const r = await call('render', { req: { label: L, inputs: promptValues($('#stform')), index: 0, outline: false, counters: job.counters, record: record() } });
+    const r = await call('render', { req: { label: L, inputs: withSamples(L, promptValues($('#stform'))), index: 0, outline: false, counters: job.counters, record: record() } });
     if (s !== seq || !job) return;
     $('#stprev').innerHTML = r.svg;
     const need = job.data && job.row === null;
@@ -143,6 +157,7 @@ async function print() {
   try {
     const name = $('#stprinter').value;
     remember.set('printer', name);
+    await weighAll($('#stform'));
     const r = run();
     if (job.data && !r.records[0].copies) throw new Error('The quantity for this record is 0');
     say('Printing…');
@@ -152,7 +167,7 @@ async function print() {
     if (job.data) { job.row = null; $('#stscan').value = ''; $('#stfound').innerHTML = ''; }
     for (const v of job.label.variables) {
       const el = v.source === 'prompt' && !v.rules?.remember && $$('[data-p]', box).find((x) => x.dataset.p === v.name);
-      if (el) { if (el.tagName === 'SELECT') continue; el.value = v.default || ''; }
+      if (el) { if (el.tagName === 'SELECT') continue; el.value = v.rules?.scale ? '' : v.default || ''; if (v.rules?.scale) el.placeholder = 'weighed when you print'; }
     }
     $('#stqty').value = 1;
     await preview(true);

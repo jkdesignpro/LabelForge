@@ -32,6 +32,10 @@ A label's batches, header and end labels and its back print here as they do
 from the print window; see [BATCHES.md](BATCHES.md). The number of labels you
 ask for counts labels, not header and end labels.
 
+A label with a weight from a scale: when the request has no value for that
+variable, the computer that prints reads its own scale, and prints nothing
+if it cannot. A value in the request is kept. See [SCALES.md](SCALES.md).
+
 ## Print over HTTP
 
 Turn on *Share printers*. Send the access key with every request.

@@ -27,6 +27,7 @@
     <button data-act="back">To back</button>
     <span class="grow"></span>
     <button data-act="station" title="Big, simple screen for the people who print">Print station</button>
+    <button data-act="forms" title="Print screens of your own for the print station">Forms…</button>
     <button data-act="history" title="Print history, reprints and jobs that wait for a printer">History<span id="queuecount" class="badge" hidden></span></button>
     <button data-act="printers" data-need="admin" title="Set up label printers">Printers…</button>
     <button data-act="settings" data-need="admin" title="Folders, users, sharing, counters">Settings…</button>
@@ -260,6 +261,7 @@
     <h3>Users</h3><div id="setusers"></div>
     <h3>Label versions</h3><div id="setversions"></div>
     <h3>Sharing and automation</h3><div id="setshare"></div>
+    <h3>Scales</h3><div id="setscales"></div>
     <h3>Email alerts</h3><div id="setmail"></div>
     <h3>Odoo</h3><div id="setodoo"></div><div id="setrules"></div><div id="watchlog" class="datapreview"></div>
     <h3>Counters</h3><div id="setcounters"></div>
@@ -349,6 +351,31 @@
       <button type="button" id="prnsave" class="primary">Save</button>
       <button value="cancel">Close</button>
     </menu>
+  </form>
+</dialog>
+
+<dialog id="scaledlg">
+  <form method="dialog" class="form">
+    <h2>Scale</h2>
+    <div id="scfields"></div>
+    <p id="scerr"></p>
+    <menu>
+      <button type="button" id="scdel">Delete</button>
+      <button type="button" id="sctest">Read now</button>
+      <button type="button" id="scsave" class="primary">Save</button>
+      <button value="cancel">Close</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="formdlg" class="wide">
+  <form method="dialog">
+    <h2>Forms</h2>
+    <p class="hint">A form is a print screen of your own for the print station. It asks for a few things and prints one or more labels with the answers.</p>
+    <div class="form"><label>Form <select id="fmpick"></select></label></div>
+    <div class="makecols"><div id="fmedit" class="form"></div><div><div id="fmtry" class="stlike"></div><div id="fmprev"></div></div></div>
+    <p id="fmerr" class="err"></p>
+    <menu><button type="button" id="fmdel">Delete</button><button type="button" id="fmsave" class="primary">Save</button><button type="button" id="fmclose">Close</button></menu>
   </form>
 </dialog>
 

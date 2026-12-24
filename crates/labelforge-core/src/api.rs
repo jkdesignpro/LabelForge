@@ -203,6 +203,26 @@ pub struct RunRequest {
 
 pub const MAX_RUN: u64 = 100_000;
 
+/// Reads the scale with this name (`*` = the first one).
+pub type Weigh = std::sync::Arc<dyn Fn(&str) -> Result<crate::scale::Reading, String> + Send + Sync>;
+
+/// Read the scale for every value of the run that comes from a scale and
+/// has no weight yet. A weight that was given (typed, weighed before, in the
+/// request of another program, in every record) is kept: nothing is weighed
+/// twice. One run has one weight.
+pub fn fill_weights(run: &mut RunRequest, weigh: &Weigh) -> Result<(), String> {
+    let has = |v: Option<&String>| v.is_some_and(|w| !w.trim().is_empty());
+    for v in &run.label.variables {
+        let VarSource::Prompt { rules, .. } = &v.source else { continue };
+        if rules.scale.is_empty() || has(run.inputs.get(&v.name)) || (!run.records.is_empty() && run.records.iter().all(|r| has(r.values.get(&v.name)))) {
+            continue;
+        }
+        let text = weigh(&rules.scale).and_then(|r| r.text(&rules.scale_unit, rules.scale_decimals.map_or(-1, |d| d as i32))).map_err(|e| format!("{}: {e}", v.name))?;
+        run.inputs.insert(v.name.clone(), text);
+    }
+    Ok(())
+}
+
 /// Number of labels in the run (before `only`).
 pub fn run_total(req: &RunRequest) -> u64 {
     if req.records.is_empty() {

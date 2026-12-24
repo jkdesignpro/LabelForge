@@ -2,6 +2,40 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.10.0] - 2026-12-24
+
+Weighing scales, and print screens of your own.
+
+### Added
+- **Scales**: a label can take a weight from a scale. Set scales up in
+  *Settings > Scales*, over the network or a serial port (RS-232, USB), with
+  what to ask for Mettler Toledo (MT-SICS), A&D and Ohaus scales, scales that
+  send by themselves, and any other scale that sends a line of text.
+  LabelForge waits for a stable weight. *Read now* shows what the scale
+  sends. See docs/SCALES.md. NOT PROVEN on a real scale: tested with
+  stand-in scales that send what the makers' manuals say.
+- A variable with the source *Ask when printing* has **From a scale** in its
+  input rules, with the unit to turn the weight into (g, kg, mg, t, lb, oz)
+  and the number of decimals. *Smallest* and *Largest* check the weight.
+- A **Weigh** button in the print window and the print station. A weight
+  that is still empty is read when the label prints.
+- For Odoo, the watched folder and other programs, the computer that prints
+  reads its scale when the request has no weight.
+- **Forms**: a print screen of your own for the print station, made in the
+  new *Forms…* window. A form asks with text and number fields, pick lists,
+  big buttons, tick boxes, dates and weights, in one to three columns, and
+  prints one or more labels with the answers. Each label can have its own
+  number (also from a field), its own printer, and can print only when a
+  field has a certain answer. The window shows the form and its labels as
+  you build. See docs/FORMS.md.
+- *Add the labels' questions* fills a form with the questions of its labels.
+- Forms are at the top of the list in the print station. Everything is
+  checked before the first label of a form prints.
+
+### Changed
+- A label whose weight comes from a scale never prints the sample weight of
+  the designer: without a weight it does not print.
+
 ## [0.9.0] - 2026-12-24
 
 What happens when a printer cannot print.

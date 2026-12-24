@@ -8,6 +8,7 @@ import { renderMakerButtons } from './makers.js';
 import { renderRules, renderRuleState } from './rules.js';
 import { renderUsers } from './users.js';
 import { mailFor, saveMail } from './queue.js';
+import { renderScales } from './scales.js';
 import { ROLLS, SHEETS, SMS_R1 } from './stock.js';
 import { SYMBOLS } from './symbols.js';
 import { TEMPLATES } from './templates.js';
@@ -311,6 +312,7 @@ function renderSettings() {
   renderRules(set);
   renderUsers(set);
   mailFor(set);
+  renderScales(set);
   $('#setversions').innerHTML = `<p class="hint">Each save of a label in the labels folder is kept as a version: see who changed what, and go back. Open them with Versions… in the designer.</p>
     <label class="check">Print only approved labels <input type="checkbox" data-s="require_approval" ${set.require_approval ? 'checked' : ''}></label>
     <p class="hint">The print station, Odoo, the watched folder and other programs then print the newest approved version of a label, also when someone has changed the label since. A label without an approved version does not print there.</p>
@@ -378,7 +380,7 @@ $('#setsave').onclick = async () => {
     if (set.odoo_rules.some((r) => r.on) && !set.odoo_connection) throw new Error('Choose the Odoo connection for the rules');
     if (set.odoo_rules.some((r) => r.on) && !set.labels_dir) throw new Error('Choose the labels folder too: the rules print the labels that are in it');
     await saveMail(set);
-    const { defaults, printers, connections, ...settings } = set;
+    const { defaults, printers, connections, scales, ...settings } = set;
     await call('save_settings', { settings });
     set = await call('get_settings');
     renderSettings();

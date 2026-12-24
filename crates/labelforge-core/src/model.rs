@@ -571,6 +571,19 @@ pub struct InputRules {
     /// Offer the last printed value as the default next time (kept per
     /// computer by the app; the core does not use it).
     pub remember: bool,
+    /// Take the value from a weighing scale instead of asking: the name of
+    /// the scale in the app's settings, or `*` for the first one. The app
+    /// reads the scale when the label is printed (see [`crate::scale`]); the
+    /// default value is then only a sample for the designer.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scale: String,
+    /// Turn the weight into this unit (`g`, `kg`, `lb`, …). Empty = as the
+    /// scale sends it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scale_unit: String,
+    /// Digits after the decimal point. `None` = as the scale sends it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_decimals: Option<u32>,
 }
 
 impl InputRules {

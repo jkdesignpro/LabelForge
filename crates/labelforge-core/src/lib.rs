@@ -6,6 +6,7 @@ pub mod barcode;
 pub mod counters;
 pub mod driver;
 pub mod expr;
+pub mod form;
 pub mod library;
 pub mod model;
 pub mod pattern;
@@ -15,6 +16,7 @@ pub mod queue;
 pub mod raster;
 pub mod remote;
 pub mod render;
+pub mod scale;
 pub mod sms_r1;
 pub mod status;
 pub mod text;
@@ -69,7 +71,16 @@ pub fn resolve(label: &Label, run: &Run, now: NaiveDateTime) -> Result<HashMap<S
             }
             VarSource::Prompt { default, rules, .. } => {
                 // A data column of the same name answers the prompt.
-                let given = inputs.get(&v.name).or_else(|| run.record?.get(&v.name)).unwrap_or(default).clone();
+                let mut given = inputs.get(&v.name).or_else(|| run.record?.get(&v.name)).unwrap_or(default).clone();
+                if !rules.scale.is_empty() {
+                    // A weight is never made up: the sample is for the designer only.
+                    let weighed = inputs.get(&v.name).or_else(|| run.record?.get(&v.name)).filter(|w| !w.trim().is_empty());
+                    match weighed {
+                        Some(w) => given = w.clone(),
+                        None if run.check_rules => return Err(format!("{}: there is no weight from the scale yet", v.name)),
+                        None => {}
+                    }
+                }
                 let checked = if run.check_rules { rules.check(&v.name, &given)? } else { given };
                 values.insert(v.name.clone(), checked);
             }

@@ -248,12 +248,47 @@ dialog.wide { width: min(860px, 94vw); }
 #stjob { overflow: auto; padding: 16px 22px; }
 #stjob h2 { margin: 0 0 10px; }
 #stjob .cols { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(300px, 1fr); gap: 26px; }
-#stform label { display: block; margin-bottom: 12px; font-size: 15px; color: var(--muted); }
-#stform input, #stform select { display: block; width: 100%; font: inherit; font-size: 21px; color: var(--ink); padding: 9px 11px; border: 1px solid var(--line); border-radius: 2px; background: #fff; }
-#stform input:focus { outline: 3px solid var(--accent); outline-offset: -1px; }
-#stform .qty { display: flex; gap: 6px; }
-#stform .qty input { text-align: center; }
-#stform .qty button { flex: 0 0 60px; font-size: 26px; }
+#stform label, .stlike label, .ffields .field > span { display: block; margin-bottom: 12px; font-size: 15px; color: var(--muted); }
+#stform input, #stform select, .stlike input, .stlike select { display: block; width: 100%; font: inherit; font-size: 21px; color: var(--ink); padding: 9px 11px; border: 1px solid var(--line); border-radius: 2px; background: #fff; }
+#stform input:focus, .stlike input:focus { outline: 3px solid var(--accent); outline-offset: -1px; }
+/* Forms: print screens of the user's own. */
+.ffields { display: grid; gap: 0 16px; align-items: start; }
+.ffields h3 { grid-column: 1 / -1; margin: 6px 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 17px; }
+.ffields .field { margin-bottom: 12px; }
+.ffields .field > span { margin-bottom: 0; }
+.ffields .choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.ffields .choices button { flex: 1 1 90px; font-size: 21px; padding: 12px 10px; }
+.ffields .choices button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.ffields label.tick { display: flex; align-items: center; gap: 10px; font-size: 21px; color: var(--ink); padding: 9px 0; }
+.ffields label.tick input { width: 30px; height: 30px; flex: none; }
+.ffields .row input { flex: 1 1 auto; }
+.ffields .row button { font-size: 18px; padding: 10px 14px; }
+#stjob .note { margin: -4px 0 12px; color: var(--muted); }
+#stprev figure, #fmprev figure { margin: 0 0 14px; }
+#stprev figcaption, #fmprev figcaption { font-size: 15px; color: var(--muted); margin-bottom: 4px; }
+#stprev figure svg { max-height: 36vh; }
+#formdlg { width: min(1080px, 96vw); }
+#fmedit label { grid-template-columns: 110px minmax(0, 1fr); }
+#fmedit label.check { grid-template-columns: 110px auto; justify-content: start; }
+#fmedit h3 { margin: 12px 0 4px; font-size: 13px; }
+#fmedit .part, #fmedit .frow { display: flex; gap: 4px; align-items: center; margin: 3px 0; }
+#fmedit .part select, #fmedit .part input { flex: 1 1 0; }
+#fmedit .part span { flex: none; color: var(--muted); font-size: 12px; }
+#fmedit .frow button.name { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fmedit .frow button.name.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+#fmedit .frow small { opacity: .7; }
+#fmedit .frow select { flex: 1; min-width: 0; }
+#fmedit .frow #fmfrom { white-space: nowrap; }
+#fmedit .props { margin-top: 8px; padding: 8px; background: var(--bg); }
+#fmtry { zoom: .68; padding: 14px 16px; border: 1px solid var(--line); background: var(--bg); }
+#fmtry h2 { margin: 0 0 10px; font-size: 24px; }
+#fmtry .note { margin: -4px 0 12px; color: var(--muted); font-size: 18px; }
+#fmprev { margin-top: 10px; }
+#fmprev svg { width: 100%; height: auto; max-height: 24vh; border: 1px solid var(--line); background: #fff; }
+#fmprev ul { margin: 0 0 8px; padding-left: 18px; color: var(--err); }
+#stform .qty, .stlike .qty { display: flex; gap: 6px; }
+#stform .qty input, .stlike .qty input { text-align: center; }
+#stform .qty button, .stlike .qty button { flex: 0 0 60px; font-size: 26px; }
 #stfound button { display: block; width: 100%; text-align: left; padding: 11px; margin-bottom: 5px; }
 #stfound .found { margin: 0 0 12px; padding: 9px 11px; background: #dcebdd; border: 1px solid #7f9a83; }
 button.huge { width: 100%; font-size: 28px; font-weight: 700; padding: 16px; margin-top: 6px; }

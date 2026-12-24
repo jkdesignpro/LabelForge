@@ -9,7 +9,7 @@ use crate::watch::Watcher;
 use crate::Connection;
 use labelforge_core::api;
 use labelforge_core::printer::Printer;
-use labelforge_core::{counters, driver, library, queue, remote, status, vector, versions, DataSource, Label};
+use labelforge_core::{counters, driver, form, library, queue, remote, status, vector, versions, DataSource, Label};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -63,6 +63,8 @@ pub struct Settings {
     pub approve_other: bool,
     /// Email when printing needs a person (see [`crate::alerts`]).
     pub mail: crate::alerts::Mail,
+    /// Weighing scales of this computer (see [`crate::scales`]).
+    pub scales: Vec<crate::scales::Scale>,
 }
 
 /// What the app needs from the system it runs on.
@@ -99,6 +101,7 @@ struct Inner {
     told: crate::alerts::Told,
     /// The thread that prints waiting jobs is running.
     queue_worker: std::sync::atomic::AtomicBool,
+    weighing: Mutex<()>,
 }
 
 /// How often waiting jobs are tried again.
@@ -143,6 +146,7 @@ impl App {
             session: Default::default(),
             told: Default::default(),
             queue_worker: Default::default(),
+            weighing: Default::default(),
         }))
     }
 
@@ -194,7 +198,7 @@ impl App {
     /// Backup printers and the queue, for every way of printing.
     fn route(&self) -> queue::Route {
         // The route lives in long-running services: it must not keep the app alive.
-        let (a, b) = (Arc::downgrade(&self.0), Arc::downgrade(&self.0));
+        let (a, b, c) = (Arc::downgrade(&self.0), Arc::downgrade(&self.0), Arc::downgrade(&self.0));
         queue::Route {
             history: self.history_dir().unwrap_or_default(),
             queue: self.queue_dir(),
@@ -207,7 +211,24 @@ impl App {
                     App(i).notice(n);
                 }
             }),
+            weigh: Some(Arc::new(move |name| App(c.upgrade().ok_or("LabelForge is closing")?).weigh(name))),
         }
+    }
+
+    /// The scale with this name; `*` or nothing = the first one.
+    fn scale(&self, name: &str) -> Result<crate::scales::Scale, String> {
+        let all = self.settings().scales;
+        let name = name.trim();
+        let found = if name.is_empty() || name == "*" { all.into_iter().next() } else { all.into_iter().find(|s| s.name.eq_ignore_ascii_case(name)) };
+        found.ok_or_else(|| if name.is_empty() || name == "*" { "No scale is set up on this computer (Settings > Scales)".to_string() } else { format!("There is no scale called '{name}' on this computer (Settings > Scales)") })
+    }
+
+    /// Read a scale of this computer. One reading at a time for each scale:
+    /// a serial port opens only once.
+    fn weigh(&self, name: &str) -> Result<labelforge_core::scale::Reading, String> {
+        let scale = self.scale(name)?;
+        let _one = self.0.weighing.lock().unwrap_or_else(|e| e.into_inner());
+        crate::scales::read(&scale)
     }
 
     /// Something happened to a print that a person should know about.
@@ -413,6 +434,13 @@ impl App {
         (!d.trim().is_empty()).then(|| PathBuf::from(d.trim()))
     }
 
+    /// A form file in the labels folder, and nothing else.
+    fn form_file(&self, path: &str) -> Result<PathBuf, String> {
+        let p = PathBuf::from(path);
+        let ok = self.labels_dir().is_some_and(|d| inside(&d, &p)) && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lff"));
+        if ok { Ok(p) } else { Err("That is not a form in the labels folder".into()) }
+    }
+
     fn user(&self) -> Option<User> {
         self.0.session.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -602,7 +630,7 @@ impl App {
             }
             "save_settings" => {
                 let n: Settings = get(a, "settings")?;
-                self.change_settings(|s| *s = Settings { printers: std::mem::take(&mut s.printers), connections: std::mem::take(&mut s.connections), station_key: std::mem::take(&mut s.station_key), ..n })?;
+                self.change_settings(|s| *s = Settings { printers: std::mem::take(&mut s.printers), connections: std::mem::take(&mut s.connections), station_key: std::mem::take(&mut s.station_key), scales: std::mem::take(&mut s.scales), ..n })?;
                 if self.settings().share && host.secret("share").is_none_or(|k| k.is_empty()) {
                     host.set_secret("share", &remote::new_key()?)?;
                 }
@@ -658,6 +686,44 @@ impl App {
                 let _ = host.set_secret(&format!("printer:{}", text(a, "name")), "");
                 self.change_settings(|s| s.printers.retain(|x| x.name != text(a, "name")))?;
                 Ok(Value::Null)
+            }
+            // Weighing scales
+            "save_scale" => {
+                let mut sc: crate::scales::Scale = get(a, "scale")?;
+                sc.name = sc.name.trim().to_string();
+                if sc.name.is_empty() || sc.name == "*" {
+                    return Err("Give the scale a name".into());
+                }
+                let old = text(a, "old_name");
+                self.change_settings(|s| {
+                    // A changed scale keeps its place: the first one is the one labels use by default.
+                    match s.scales.iter().position(|x| x.name == old) {
+                        Some(i) if !old.is_empty() => s.scales[i] = sc.clone(),
+                        _ => s.scales.push(sc.clone()),
+                    }
+                    let mut seen = 0;
+                    s.scales.retain(|x| x.name != sc.name || { seen += 1; seen == 1 });
+                })?;
+                Ok(Value::Null)
+            }
+            "delete_scale" => {
+                self.change_settings(|s| s.scales.retain(|x| x.name != text(a, "name")))?;
+                Ok(Value::Null)
+            }
+            "serial_ports" => out(crate::scales::ports()),
+            // A scale by its name (read_scale), or one that is being set up
+            // (test_scale); the weight as a label would get it.
+            "read_scale" | "test_scale" => {
+                let r = if cmd == "test_scale" {
+                    let scale: crate::scales::Scale = get(a, "scale")?;
+                    let _one = self.0.weighing.lock().unwrap_or_else(|e| e.into_inner());
+                    crate::scales::read(&scale)?
+                } else {
+                    self.weigh(text(a, "name"))?
+                };
+                let decimals = a.get("decimals").and_then(Value::as_i64).map_or(-1, |d| d as i32);
+                let shown = r.text(text(a, "unit"), decimals)?;
+                Ok(json!({ "text": shown, "unit": if text(a, "unit").is_empty() { r.unit.as_str() } else { text(a, "unit") }, "stable": r.stable, "raw": r.raw }))
             }
             "test_printer" => {
                 let printer = self.with_key(get(a, "printer")?);
@@ -756,6 +822,45 @@ impl App {
                 }
                 Ok(v.into())
             }
+            // Forms: print screens of the user's own, next to the labels
+            "list_forms" => out(form::list(&self.labels_dir().ok_or("Choose the labels folder in Settings first")?)?),
+            "read_form" => out(form::read(&self.form_file(text(a, "path"))?)?),
+            "write_form" => {
+                let f: form::Form = get(a, "form")?;
+                if let Some(m) = f.mistakes().first() {
+                    return Err(m.clone());
+                }
+                let dir = self.labels_dir().ok_or("Choose the labels folder in Settings first")?;
+                let old = if text(a, "path").is_empty() { None } else { Some(self.form_file(text(a, "path"))?) };
+                let file = format!("{}.lff", library::file_name(&f.name));
+                let new = old.as_ref().and_then(|o| o.parent()).unwrap_or(&dir).join(file);
+                let same = old.as_ref().is_some_and(|o| matches!((o.canonicalize(), new.canonicalize()), (Ok(a), Ok(b)) if a == b));
+                if new.exists() && !same {
+                    return Err(format!("There is already a form called '{}'", f.name.trim()));
+                }
+                write_file(&new, f.to_json().as_bytes())?;
+                // A form that got another name leaves its old file.
+                if let Some(o) = old.filter(|_| !same) {
+                    let _ = std::fs::remove_file(o);
+                }
+                Ok(new.display().to_string().into())
+            }
+            "delete_form" => {
+                let p = self.form_file(text(a, "path"))?;
+                std::fs::remove_file(&p).map_err(|e| format!("Cannot delete {}: {e}", p.display()))?;
+                Ok(Value::Null)
+            }
+            "form_preview" => {
+                let f: form::Form = get(a, "form")?;
+                out(form::preview(&self.offer(), &f, &get(a, "values")?, a.get("quantity").and_then(Value::as_u64).unwrap_or(1) as u32))
+            }
+            "print_form" => {
+                let f = form::read(&self.form_file(text(a, "path"))?)?;
+                if let Some(m) = f.mistakes().first() {
+                    return Err(format!("This form cannot be used yet. {m}"));
+                }
+                out(form::print(&self.offer(), &f, &get(a, "values")?, a.get("quantity").and_then(Value::as_u64).unwrap_or(1) as u32, text(a, "printer"), &self.user_name())?)
+            }
             "list_templates" => out(library::templates(&self.library_dir()?)?),
             "save_template" => out(library::save_template(&self.library_dir()?, text(a, "name"), &get::<Label>(a, "label")?)?),
             "list_symbols" => {
@@ -799,10 +904,10 @@ fn right(cmd: &str) -> Right {
     match cmd {
         // What the window needs before anyone is logged in.
         "session" | "login" | "logout" | "version" | "symbologies" | "fonts" | "sms_r1" | "example_label" | "render" => Right::None,
-        "write_label" | "save_template" | "add_symbol" | "note_version" | "queue_move" | "queue_remove" => Right::Design,
+        "write_label" | "save_template" | "add_symbol" | "note_version" | "queue_move" | "queue_remove" | "write_form" | "delete_form" => Right::Design,
         "approve_version" => Right::Approve,
         "save_settings" | "save_connection" | "delete_connection" | "test_connection" | "save_printer" | "delete_printer" | "test_printer" | "driver_settings" | "new_share_key"
-        | "set_counter" | "odoo_rule_check" | "list_users" | "save_user" | "delete_user" | "mail_password" | "test_mail" => Right::Admin,
+        | "set_counter" | "odoo_rule_check" | "list_users" | "save_user" | "delete_user" | "mail_password" | "test_mail" | "save_scale" | "delete_scale" | "test_scale" => Right::Admin,
         _ => Right::Print,
     }
 }
@@ -859,6 +964,129 @@ mod tests {
             if value.is_empty() { m.remove(name); } else { m.insert(name.into(), value.into()); }
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_label_takes_its_weight_from_the_scale() {
+        use labelforge_core::model::{InputRules, VarSource, Variable};
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("lf-app-scale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = App::new(Test(dir.clone(), Default::default()));
+        let run = |cmd: &str, args: Value| app.run(cmd, args);
+        // The weight is still moving when the scale is first asked.
+        let scale = crate::scales::tests::answering("SI\r\n", &["S D      1.31 kg\r\n", "S S      1.25 kg\r\n"]);
+        run("save_scale", json!({ "scale": scale, "old_name": "" })).unwrap();
+        assert_eq!(run("read_scale", json!({ "name": "*", "unit": "g" })).unwrap(), json!({ "text": "1250", "unit": "g", "stable": true, "raw": "S S      1.25 kg" }));
+        assert_eq!(run("test_scale", json!({ "scale": scale })).unwrap()["text"], "1.25");
+        assert_eq!(run("read_scale", json!({ "name": "Floor" })).unwrap_err(), "There is no scale called 'Floor' on this computer (Settings > Scales)");
+
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let printer = json!({ "name": "Godex", "host": "127.0.0.1", "port": l.local_addr().unwrap().port() });
+        run("save_printer", json!({ "printer": printer, "old_name": "" })).unwrap();
+        std::thread::spawn(move || l.incoming().flatten().for_each(|mut c| { let _ = c.read_to_end(&mut Vec::new()); }));
+        let rules = InputRules { scale: "Bench".into(), scale_decimals: Some(1), min: "0.5".into(), ..Default::default() };
+        let mut label = Label { name: "Box".into(), ..Default::default() };
+        label.variables.push(Variable { name: "weight".into(), source: VarSource::Prompt { prompt: String::new(), default: "9.9".into(), rules } });
+        let print = |inputs: Value| run("print_direct", json!({ "req": { "run": { "label": label, "quantity": 1, "inputs": inputs }, "printer": printer }, "file": "" }));
+        // Weighed when it prints: never the sample of the designer.
+        assert_eq!(print(json!({})).unwrap()["first"]["weight"], "1.3");
+        assert_eq!(print(json!({ "weight": " " })).unwrap()["first"]["weight"], "1.3");
+        // A weight that came with the request is kept.
+        assert_eq!(print(json!({ "weight": "7.0" })).unwrap()["first"]["weight"], "7.0");
+        assert_eq!(print(json!({ "weight": "0.2" })).unwrap_err(), "Label 1: weight must be at least 0.5");
+
+        // Other programs (and Odoo, and the watched folder) print by name.
+        std::fs::create_dir_all(dir.join("labels")).unwrap();
+        std::fs::write(dir.join("labels/Box.lfl"), label.to_json()).unwrap();
+        run("save_settings", json!({ "settings": { "labels_dir": dir.join("labels") } })).unwrap();
+        assert_eq!(app.settings().scales.len(), 1, "saving the settings keeps the scales");
+        let ticket = remote::Ticket { label: "Box".into(), printer: "Godex".into(), quantity: 2, ..Default::default() };
+        let rec = remote::print_ticket(&app.offer(), &ticket).unwrap();
+        assert_eq!((rec.count, rec.first["weight"].as_str(), rec.last["weight"].as_str()), (2, "1.3", "1.3"));
+
+        // Without the scale nothing prints.
+        run("delete_scale", json!({ "name": "Bench" })).unwrap();
+        assert_eq!(print(json!({})).unwrap_err(), "weight: There is no scale called 'Bench' on this computer (Settings > Scales)");
+        assert_eq!(api::print_direct(&api::DirectRequest { run: api::RunRequest { label: label.clone(), quantity: 1, ..Default::default() }, printer: serde_json::from_value(printer.clone()).unwrap() }).unwrap_err(), "Label 1: weight: there is no weight from the scale yet");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_form_prints_its_labels_with_the_answers() {
+        use labelforge_core::model::{InputRules, VarSource, Variable};
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("lf-app-form-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = App::new(Test(dir.clone(), Default::default()));
+        let run = |cmd: &str, args: Value| app.run(cmd, args);
+        assert_eq!(run("list_forms", json!({})).unwrap_err(), "Choose the labels folder in Settings first");
+        std::fs::create_dir_all(dir.join("labels/Stores")).unwrap();
+        run("save_settings", json!({ "settings": { "labels_dir": dir.join("labels") } })).unwrap();
+        let prompt = |name: &str, rules: InputRules| Variable { name: name.into(), source: VarSource::Prompt { prompt: String::new(), default: "1".into(), rules } };
+        for (file, name, vars) in [("Part tag", "Part tag", vec!["part", "result"]), ("Stores/Box label", "Box label", vec!["part", "weight"])] {
+            let mut label = Label { name: name.into(), ..Default::default() };
+            label.variables = vars.into_iter().map(|v| prompt(v, InputRules { scale: if v == "weight" { "*".into() } else { String::new() }, ..Default::default() })).collect();
+            std::fs::write(dir.join(format!("labels/{file}.lfl")), label.to_json()).unwrap();
+        }
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        run("save_printer", json!({ "printer": { "name": "Godex", "host": "127.0.0.1", "port": l.local_addr().unwrap().port() }, "old_name": "" })).unwrap();
+        std::thread::spawn(move || l.incoming().flatten().for_each(|mut c| { let _ = c.read_to_end(&mut Vec::new()); }));
+        let scale = crate::scales::tests::answering("SI\r\n", &["S S      2.50 kg\r\n"]);
+        run("save_scale", json!({ "scale": scale, "old_name": "" })).unwrap();
+
+        let form = json!({
+            "name": "Goods in",
+            "ask_quantity": true,
+            "labels": [{ "label": "Part tag" }, { "label": "Box label", "copies": "boxes" }, { "label": "Missing", "copies": "1", "when": "result", "is": "Hold" }],
+            "fields": [
+                { "name": "part", "caption": "Part number", "required": true, "upper": true },
+                { "name": "boxes", "caption": "Boxes", "kind": "number", "default": "2" },
+                { "name": "result", "kind": "buttons", "options": ["OK", "Hold"], "default": "OK" },
+                { "name": "weight", "caption": "Weight", "kind": "weight", "unit": "g" },
+            ],
+        });
+        // A form with a mistake is not saved.
+        assert_eq!(run("write_form", json!({ "form": { "name": "Goods in" }, "path": "" })).unwrap_err(), "Choose the label that the form prints");
+        let path = run("write_form", json!({ "form": form, "path": "" })).unwrap();
+        assert!(path.as_str().unwrap().ends_with("Goods in.lff"), "{path}");
+        assert_eq!(run("write_form", json!({ "form": form, "path": "" })).unwrap_err(), "There is already a form called 'Goods in'");
+        run("write_form", json!({ "form": form, "path": path })).unwrap();
+        let list = run("list_forms", json!({})).unwrap();
+        assert_eq!((list.as_array().unwrap().len(), list[0]["name"].as_str()), (1, Some("Goods in")));
+        assert_eq!(run("read_form", json!({ "path": path })).unwrap()["fields"][0]["caption"], "Part number");
+        // Only form files in the labels folder.
+        assert_eq!(run("read_form", json!({ "path": dir.join("labels/Part tag.lfl") })).unwrap_err(), "That is not a form in the labels folder");
+        assert_eq!(run("delete_form", json!({ "path": dir.join("settings.lff") })).unwrap_err(), "That is not a form in the labels folder");
+
+        // On the screen: both labels, with a sample for the weight.
+        let shown = run("form_preview", json!({ "form": form, "values": { "part": "ab-1" }, "quantity": 3 })).unwrap();
+        assert_eq!(shown.as_array().unwrap().iter().map(|s| (s["label"].as_str().unwrap(), s["copies"].as_u64().unwrap(), s["errors"].as_array().unwrap().len())).collect::<Vec<_>>(), [("Part tag", 3, 0), ("Box label", 2, 0)]);
+        assert!(shown[0]["svg"].as_str().unwrap().starts_with("<svg"));
+        let shown = run("form_preview", json!({ "form": form, "values": { "result": "Hold" }, "quantity": 1 })).unwrap();
+        assert_eq!(shown[0]["errors"], json!(["Part number is required"]));
+        assert!(shown[2]["errors"][0].as_str().unwrap().contains("Missing"), "{shown}");
+
+        // Printing: the weight is read, and each label gets what it asks for.
+        let done = run("print_form", json!({ "path": path, "values": { "part": "ab-1" }, "quantity": 3, "printer": "Godex" })).unwrap();
+        assert_eq!(done["text"], "Printed 5 labels: 3 Part tag, 2 Box label");
+        assert_eq!((done["records"][0]["first"]["part"].as_str(), done["records"][1]["first"]["weight"].as_str()), (Some("AB-1"), Some("2500")));
+        assert_eq!(run("print_history", json!({})).unwrap().as_array().unwrap().len(), 2);
+        // Nothing comes out when one of the labels cannot print.
+        let err = run("print_form", json!({ "path": path, "values": { "part": "A", "result": "Hold" }, "quantity": 1, "printer": "Godex" })).unwrap_err();
+        assert!(err.contains("Missing"), "{err}");
+        assert_eq!(run("print_form", json!({ "path": path, "values": {}, "quantity": 1, "printer": "Godex" })).unwrap_err(), "Part number is required");
+        assert_eq!(run("print_form", json!({ "path": path, "values": { "part": "A" }, "quantity": 1, "printer": "Zebra" })).unwrap_err(), "There is no printer called 'Zebra' here");
+        assert_eq!(run("print_history", json!({})).unwrap().as_array().unwrap().len(), 2);
+
+        // Another name: the old file goes.
+        let mut renamed = form.clone();
+        renamed["name"] = json!("Goods inwards");
+        let new = run("write_form", json!({ "form": renamed, "path": path })).unwrap();
+        assert!(new.as_str().unwrap().ends_with("Goods inwards.lff") && !Path::new(path.as_str().unwrap()).exists());
+        run("delete_form", json!({ "path": new })).unwrap();
+        assert_eq!(run("list_forms", json!({})).unwrap(), json!([]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

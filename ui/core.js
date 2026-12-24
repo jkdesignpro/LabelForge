@@ -86,6 +86,8 @@ export const state = {
   data: null, // loaded records: { columns, rows, total, cur, off }
   connections: [],
   printers: [],
+  // Names of the scales set up on this computer.
+  scales: [],
 };
 
 // Filled at start-up from the core.

@@ -6,6 +6,7 @@ import { runRecords } from './data.js';
 import { renderCanvas } from './canvas.js';
 import { printedVersion } from './versions.js';
 import { refreshQueue } from './queue.js';
+import { weighAll, weightField, withSamples } from './scales.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const runTotal = (run) => (run.records?.length ? run.records.reduce((n, r) => n + r.copies, 0) : run.quantity);
@@ -17,6 +18,7 @@ export function promptFields(label) {
   return label.variables.filter((v) => v.source === 'prompt').map((v) => {
     const opts = v.rules?.options || [];
     const text = esc(v.prompt || v.name) + (v.rules?.required ? ' *' : '');
+    if (v.rules?.scale) return weightField(v, text);
     const val = v.rules?.remember ? remember.get(askKey(label, v), v.default || '') : v.default || '';
     if (opts.length) return `<label>${text} <select data-p="${esc(v.name)}">${opts.map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
     const mx = v.rules?.max_len ? `maxlength="${v.rules.max_len}"` : '';
@@ -25,7 +27,7 @@ export function promptFields(label) {
 }
 export const promptValues = (el) => Object.fromEntries($$('[data-p]', el).map((x) => [x.dataset.p, x.value]));
 function rememberAnswers(run) {
-  for (const v of run.label.variables) if (v.source === 'prompt' && v.rules?.remember && run.inputs[v.name] !== undefined) remember.set(askKey(run.label, v), run.inputs[v.name]);
+  for (const v of run.label.variables) if (v.source === 'prompt' && v.rules?.remember && !v.rules.scale && run.inputs[v.name] !== undefined) remember.set(askKey(run.label, v), run.inputs[v.name]);
 }
 
 // ---------- sending ----------
@@ -74,13 +76,15 @@ export function printerOptions(current) {
 
 // ---------- print dialog ----------
 let again = null; // { run, id } while reprinting from the history
-function printJob() {
+/** The run as the print window has it. For a preview, weights that were not read yet are samples. */
+function printJob(preview = false) {
   const num = (id, min) => Math.max(min, parseInt($(id).value, 10) || min);
   let run;
   if (again) run = { ...again.run };
   else {
     const L = state.label;
-    run = { label: L, inputs: promptValues($('#promptfields')), index: num('#pstart', 0), counters: state.counters, skip: L.sheet ? num('#pskip', 0) : 0, quantity: num('#pqty', 1), records: state.data ? runRecords(num('#pqty', 1)) : [] };
+    const typed = promptValues($('#promptfields'));
+    run = { label: L, inputs: preview ? withSamples(L, typed) : typed, index: num('#pstart', 0), counters: state.counters, skip: L.sheet ? num('#pskip', 0) : 0, quantity: num('#pqty', 1), records: state.data ? runRecords(num('#pqty', 1)) : [] };
   }
   const total = run.records?.length || (!again && state.data) ? runTotal({ ...run, quantity: 0 }) : run.quantity;
   const from = parseInt($('#pfrom').value, 10) || 1, to = parseInt($('#pto').value, 10) || total;
@@ -111,7 +115,7 @@ async function updatePrintPreview() {
   const seq = ++previewSeq;
   const err = $('#perr');
   try {
-    const { run, total } = printJob();
+    const { run, total } = printJob(true);
     $('#pdata').textContent = again ? `Printed before: ${plural(total, 'label')}, with the same numbers and dates.`
       : state.data ? `${plural(run.records.length, 'record')} from the data source, ${plural(total, 'label')} in all.` : '';
     $('#pto').placeholder = total;
@@ -165,6 +169,7 @@ $('#printdlg').addEventListener('input', updatePrintPreview);
 $('#printdlg').addEventListener('close', async () => {
   if ($('#printdlg').returnValue !== 'default') return;
   try {
+    if (!again) await weighAll($('#promptfields'));
     const { run } = printJob();
     if (!again) run.version = printedVersion();
     const name = $('#pprinter').value;
@@ -190,7 +195,7 @@ const typeOf = (p) => (p.connection === 'remote' ? 'remote' : p.model || p.langu
 const WINDOWS = /Windows/.test(navigator.userAgent);
 let cur = null, oldName = '', queues = [], shared = [];
 export async function loadPrinters() {
-  try { state.printers = (await call('get_settings')).printers || []; } catch (e) { state.printers = []; }
+  try { const s = await call('get_settings'); state.printers = s.printers || []; state.scales = (s.scales || []).map((x) => x.name); } catch (e) { state.printers = []; }
 }
 function prnFields() {
   const p = cur, type = typeOf(p);

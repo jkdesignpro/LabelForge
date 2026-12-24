@@ -657,6 +657,203 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await p.click('#printdlg menu button[value=cancel]');
   });
 
+  await test('scales: set up, weigh for a label, weighed again when it prints', async () => {
+    // A pretend scale that speaks MT-SICS. The weight is still moving the first time it is asked.
+    let asked = 0, weight = '1.250';
+    const scale = net.createServer((s) => s.on('data', (d) => {
+      for (const _ of d.toString().matchAll(/SI\r\n/g)) s.write(++asked === 1 ? 'S D      1.310 kg\r\n' : `S S      ${weight} kg\r\n`);
+    })).listen(0, '127.0.0.1');
+    await p.click('[data-act=settings]');
+    await p.click('#scaleadd');
+    await p.fill('[data-sc=name]', 'Bench');
+    await p.fill('[data-sc=host]', '127.0.0.1');
+    await p.fill('[data-sc=port]', String(scale.address().port));
+    await p.press('[data-sc=port]', 'Tab');
+    await p.click('#sctest');
+    await p.waitForSelector('#scerr.ok:has-text("1.250 kg, stable. The scale sent: S S")');
+    await shot('scale');
+    // A serial port has its own settings, and A&D scales want 7 data bits.
+    await p.selectOption('[data-sc=connection]', 'serial');
+    await p.selectOption('#sckind', 'and');
+    assert.deepEqual([await p.inputValue('[data-sc=data_bits]'), await p.inputValue('[data-sc=parity]')], ['7', 'even']);
+    await p.selectOption('#sckind', 'mt');
+    await p.selectOption('[data-sc=connection]', 'tcp');
+    await p.click('#scsave');
+    await p.waitForSelector('#scaledlg', { state: 'hidden' });
+    assert.match(await p.inputValue('#setscales input[readonly]'), /^127\.0\.0\.1:\d+, asked with SI\\r\\n$/);
+    await p.click('#setdlg menu button[value=cancel]');
+
+    // A value of the label comes from the scale, in grams.
+    await blank();
+    await p.click('[data-add=text]');
+    await p.click('#addvar');
+    await p.selectOption('#vars [data-v=source]', 'prompt');
+    await p.click('#vars details.rules summary');
+    await p.selectOption('#vars [data-r=scale]', 'Bench');
+    await p.selectOption('#vars [data-r=scale_unit]', 'g');
+    await p.selectOption('#vars [data-r=scale_decimals]', '0');
+    await p.fill('#vars [data-r=min]', '100');
+    await p.press('#vars [data-r=min]', 'Tab');
+    await p.fill('#vars [data-v=default]', '999');
+    await p.press('#vars [data-v=default]', 'Tab');
+    await p.fill('#props [data-k="kind.text"]', '{var1} g');
+    await settle();
+    assert.deepEqual(await st('s.label.variables[0].rules'), { scale: 'Bench', scale_unit: 'g', scale_decimals: 0, min: '100' });
+    const print = async (say) => {
+      await p.evaluate(() => { document.querySelector('#status').textContent = ''; });
+      await p.click('#pgo');
+      await p.waitForSelector(`#status:has-text("${say}")`, { timeout: 15000 });
+      return (await api('print_history'))[0].first.var1;
+    };
+    await p.click('[data-act=print]');
+    await p.selectOption('#pprinter', 'Shop Godex');
+    assert.deepEqual([await p.inputValue('[data-p=var1]'), await p.getAttribute('[data-p=var1]', 'placeholder')], ['', 'weighed when you print']);
+    await p.waitForFunction(() => !document.querySelector('#pgo').disabled);
+    // Weigh, look, weigh again, print what was weighed last.
+    await p.click('[data-weigh]');
+    await p.waitForFunction(() => document.querySelector('[data-p=var1]').value === '1250');
+    weight = '2.000';
+    await p.click('[data-weigh]');
+    await p.waitForFunction(() => document.querySelector('[data-p=var1]').value === '2000');
+    await shot('weigh');
+    assert.equal(await print('Printed 1 label '), '2000');
+    // Without pressing Weigh, the weight is read when it prints.
+    weight = '0.750';
+    await p.click('[data-act=print]');
+    assert.equal(await p.inputValue('[data-p=var1]'), '');
+    assert.equal(await print('Printed 1 label '), '750');
+    // An empty scale, and a scale that is off, print nothing.
+    const n = (await api('print_history')).length;
+    weight = '0.020';
+    await p.click('[data-act=print]');
+    await print('Print failed: Label 1: var1 must be at least 100');
+    scale.close();
+    await p.click('[data-act=print]');
+    await print('Print failed: Cannot reach Bench at 127.0.0.1');
+    assert.equal((await api('print_history')).length, n);
+    await api('delete_scale', { name: 'Bench' });
+    refused();
+  });
+
+  await test('forms: build one, print its labels from the print station', async () => {
+    let asked = 0;
+    const scale = net.createServer((s) => s.on('data', () => { asked++; s.write('S S      1.250 kg\r\n'); })).listen(0, '127.0.0.1');
+    await new Promise((r) => scale.once('listening', r));
+    await api('save_scale', { scale: { name: 'Bench', connection: 'tcp', host: '127.0.0.1', port: scale.address().port, ask: 'SI\\r\\n', stable_only: true, timeout_s: 5 }, old_name: '' });
+    await api('save_settings', { settings: { ...(await api('get_settings')), labels_dir: path.join(tmp, 'labels') } });
+    await blank();
+    await p.click('[data-add=text]');
+    await settle();
+    const base = await st('s.label');
+    const label = (name, text, variables) => api('write_label', { path: path.join(tmp, `labels/${name}.lfl`), label: { ...base, name, objects: [{ ...base.objects[0], kind: { ...base.objects[0].kind, text } }], variables } });
+    const q = (name, prompt, rules = {}) => ({ name, source: 'prompt', prompt, default: '', rules });
+    await label('Part tag', '{part} {result}', [q('part', 'Part number', { required: true }), q('result', '')]);
+    await label('Box label', '{part} {weight} g', [q('weight', 'Weight', { scale: '*', scale_unit: 'g', scale_decimals: 0 })]);
+
+    // Build the form: the labels' questions, big buttons, a number that says how many box labels.
+    await p.click('[data-act=forms]');
+    await p.waitForSelector('#formdlg[open]');
+    await p.fill('[data-fm=name]', 'Goods in');
+    await p.fill('[data-fm=note]', 'One tag for each part, one label for each box.');
+    await p.selectOption('#fmprops [data-k=label]', 'Part tag');
+    await p.click('#fmfrom');
+    await p.waitForSelector('#fmlist [data-field="1"]');
+    assert.deepEqual(await p.$$eval('#fmlist [data-field]', (l) => l.map((b) => b.textContent.trim())), ['Part number Text', 'result Text']);
+    await p.check('#fmprops [data-k=upper]');
+    await p.click('#fmlist [data-field="1"]');
+    await p.selectOption('#fmprops [data-k=kind]', 'buttons');
+    await p.fill('#fmprops [data-k=caption]', 'Result');
+    await p.fill('#fmprops [data-k=options]', 'OK\nHold');
+    await p.press('#fmprops [data-k=options]', 'Tab');
+    await p.selectOption('#fmprops [data-k=default]', 'OK');
+    await p.selectOption('#fmadd', 'number');
+    await p.fill('#fmprops [data-k=caption]', 'Boxes');
+    await p.fill('#fmprops [data-k=name]', 'boxes');
+    await p.fill('#fmprops [data-k=default]', '2');
+    await p.click('#fmaddpart');
+    await p.selectOption('#fmprops [data-k=label]', 'Box label');
+    await p.fill('#fmprops [data-k=copies]', 'boxes');
+    await p.selectOption('#fmprops [data-k=when]', 'result');
+    await p.selectOption('#fmprops [data-k=is]', 'OK');
+    await p.click('#fmfrom');
+    await p.waitForSelector('#fmlist [data-field="3"]:has-text("Weight from a scale")');
+    await p.selectOption('[data-fm=columns]', '2');
+    // The form and its labels as they will look; a mistake is said before saving.
+    await p.waitForFunction(() => document.querySelectorAll('#fmprev figure').length === 2 && document.querySelector('#fmprev li')?.textContent === 'Part number is required');
+    assert.deepEqual(await p.$$eval('#fmprev figcaption', (l) => l.map((c) => c.textContent)), ['1 × Part tag', '2 × Box label']);
+    await p.fill('#fmtry [data-f=part]', 'x1');
+    await p.waitForFunction(() => !document.querySelector('#fmprev li') && document.querySelector('#fmprev').textContent.includes('X1 OK'));
+    await shot('form-builder');
+    await p.click('#fmsave');
+    await p.waitForSelector('#status:has-text("Saved the form Goods in")');
+    // The same name twice is refused; Enter does not close the window.
+    await p.press('[data-fm=name]', 'Enter');
+    assert(await p.isVisible('#formdlg'));
+    await p.click('#fmclose');
+    await p.waitForSelector('#formdlg', { state: 'hidden' });
+    const saved = await api('read_form', { path: path.join(tmp, 'labels/Goods in.lff') });
+    assert.deepEqual([saved.columns, saved.labels.map((l) => [l.label, l.copies, l.when, l.is]), saved.fields.map((f) => [f.name, f.kind, f.required])],
+      [2, [['Part tag', '', '', ''], ['Box label', 'boxes', 'result', 'OK']], [['part', 'text', true], ['result', 'buttons', false], ['boxes', 'number', false], ['weight', 'weight', false]]]);
+
+    // The print station lists forms first.
+    await p.click('[data-act=station]');
+    assert.equal(await p.textContent('#stlist h4'), 'Forms');
+    await p.click('#stlist [data-form]:has-text("Goods in")');
+    await p.waitForSelector('#stform [data-f=part]');
+    await p.selectOption('#stprinter', 'Shop Godex');
+    await p.waitForFunction(() => document.querySelector('#stgo').disabled);
+    // A scanner sends Enter: on to the next field.
+    await p.fill('#stform [data-f=part]', 'ab-7');
+    await p.press('#stform [data-f=part]', 'Enter');
+    assert.equal(await p.evaluate(() => document.activeElement.dataset.f), 'boxes');
+    // Hold: no box labels.
+    await p.click('#stform [data-choice=Hold]');
+    await p.waitForFunction(() => document.querySelectorAll('#stprev figure').length === 1);
+    await p.click('#stform [data-choice=OK]');
+    await p.waitForFunction(() => document.querySelectorAll('#stprev figure').length === 2);
+    await p.click('#stform [data-q="1"]');
+    await p.click('#stform [data-q="1"]');
+    await p.waitForFunction(() => document.querySelector('#stprev figcaption').textContent === '3 × Part tag');
+    await p.click('#stform [data-weigh]');
+    await p.waitForFunction(() => document.querySelector('#stform [data-f=weight]').value === '1250');
+    await shot('form');
+    await p.click('#stgo');
+    await p.waitForSelector('#stmsg.ok:has-text("Printed 5 labels: 3 Part tag, 2 Box label")', { timeout: 15000 });
+    let h = await api('print_history');
+    assert.deepEqual([h[1].label, h[1].count, h[1].first.part, h[1].first.result, h[0].label, h[0].count, h[0].first.weight], ['Part tag', 3, 'AB-7', 'OK', 'Box label', 2, '1250']);
+    // Ready for the next: what is not kept is as at the start.
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('#stform [data-f]')].map((x) => x.value ?? x.dataset.value)), ['', 'OK', '2', '']);
+    assert.equal(await p.inputValue('#stqty'), '1');
+    await p.waitForFunction(() => document.querySelector('#stgo').disabled);
+    // Without Weigh, the scale is read when it prints.
+    const before = asked;
+    await p.fill('#stform [data-f=part]', 'ab-8');
+    await p.fill('#stform [data-f=boxes]', '1');
+    await p.waitForFunction(() => !document.querySelector('#stgo').disabled);
+    await p.click('#stgo');
+    await p.waitForSelector('#stmsg.ok:has-text("Printed 2 labels: 1 Part tag, 1 Box label")', { timeout: 15000 });
+    h = await api('print_history');
+    assert.deepEqual([h[0].first.weight, asked > before], ['1250', true]);
+    // Boxes must be a whole number: said at once, nothing prints.
+    await p.fill('#stform [data-f=part]', 'ab-9');
+    await p.fill('#stform [data-f=boxes]', '1.5');
+    await p.waitForSelector('#stmsg.err:has-text("Boxes must be a whole number")');
+    assert(await p.isDisabled('#stgo'));
+    await p.click('#stexit');
+
+    // Delete the form: the labels stay.
+    await p.click('[data-act=forms]');
+    await p.waitForSelector('#fmprops');
+    assert.equal(await p.inputValue('[data-fm=name]'), 'Goods in');
+    await p.click('#fmdel');
+    await p.waitForFunction(() => document.querySelector('[data-fm=name]').value === '');
+    await p.click('#fmclose');
+    assert.deepEqual([(await api('list_forms')).length, (await api('list_labels')).some((l) => l.name === 'Box label')], [0, true]);
+    await api('delete_scale', { name: 'Bench' });
+    scale.close();
+    refused();
+  });
+
   await test('makers: every one makes a label without a problem', async () => {
     await blank();
     await p.selectOption('[data-l=model]', '');

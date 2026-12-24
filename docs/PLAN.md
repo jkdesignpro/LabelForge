@@ -102,7 +102,8 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Users with passwords and roles; the print history says who printed which version (0.7).
 - ✅ Print queue: jobs wait for their printer, backup printer, email alerts (0.9).
 - ✅ Batches with header and end labels, cut after each batch (0.8).
-- 💭 Store artwork in the printer, custom forms.
+- ✅ Weighing scales, and forms: print screens of your own that print one or more labels (0.10).
+- 💭 Store artwork in the printer.
 
 ## Releases
 
@@ -117,8 +118,9 @@ Status: ✅ done, 🔜 planned, 💭 later.
 | 0.7 ✅ | Users and passwords, label versions and approval; tables, bullet lists and PDF pictures. |
 | 0.8 ✅ | Batches with header and end labels, labels with two sides. |
 | 0.9 ✅ | Print queue, backup printer, email alerts. |
-| 0.10 | Scales and own forms; fixes from the first Godex and SMS-R1 prints. |
-| Later | printing from a phone or browser; SATO and Honeywell languages. |
+| 0.10 ✅ | Weighing scales and forms. |
+| 0.11 | Printing from a phone or browser; fixes from the first Godex and SMS-R1 prints. |
+| Later | SATO and Honeywell languages. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 
 Every change goes in [CHANGELOG.md](../CHANGELOG.md) and ships with a version number.

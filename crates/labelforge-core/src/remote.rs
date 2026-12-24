@@ -41,7 +41,7 @@ pub struct Offer {
 }
 
 impl Offer {
-    fn route(&self) -> crate::queue::Route {
+    pub(crate) fn route(&self) -> crate::queue::Route {
         self.route.clone().unwrap_or_else(|| crate::queue::Route::plain(&self.history_dir))
     }
 }
@@ -65,7 +65,7 @@ pub struct Ticket {
     pub by: String,
 }
 
-fn find_printer<'a>(offer: &'a Offer, name: &str) -> Result<&'a Printer, String> {
+pub(crate) fn find_printer<'a>(offer: &'a Offer, name: &str) -> Result<&'a Printer, String> {
     let mut local = offer.printers.iter().filter(|p| p.connection != "remote");
     if name.trim().is_empty() {
         return match (local.next(), local.next()) {
@@ -106,13 +106,21 @@ pub fn print_ticket(offer: &Offer, t: &Ticket) -> Result<PrintRecord, String> {
 /// The same, and return the value called `track` (empty = none) of every
 /// label, one list per record.
 pub fn print_tracked(offer: &Offer, t: &Ticket, track: &str) -> Result<(PrintRecord, Vec<Vec<String>>), String> {
-    let item = label_file(offer, &t.label)?;
     let printer = find_printer(offer, &t.printer)?.clone();
+    print_on(offer, t, track, printer)
+}
+
+/// The same on a printer that the caller chose; `t.printer` is not used.
+pub(crate) fn print_on(offer: &Offer, t: &Ticket, track: &str, printer: Printer) -> Result<(PrintRecord, Vec<Vec<String>>), String> {
+    let item = label_file(offer, &t.label)?;
     let (label, version) = crate::versions::for_print(offer.labels_dir.as_deref(), std::path::Path::new(&item.path), offer.approval)?;
     let mut run = RunRequest { label, version, by: t.by.clone(), inputs: t.values.clone(), quantity: t.quantity.max(1), records: t.records.clone(), ..Default::default() };
     let total = api::run_total(&run);
     if total == 0 || total > api::MAX_RUN {
         return Err(format!("A print run must have between 1 and {} labels", api::MAX_RUN));
+    }
+    if let Some(weigh) = &offer.route().weigh {
+        api::fill_weights(&mut run, weigh)?;
     }
     // Find mistakes in the data before counter numbers are used up.
     run.counters = api::peek_counters(&offer.counter_dir, &run.label)?;
