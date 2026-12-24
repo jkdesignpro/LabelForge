@@ -102,6 +102,7 @@ pub fn load(src: &DataSource, conn: Option<&Connection>) -> Result<Table, String
     let limit = if src.limit == 0 { DEFAULT_LIMIT } else { src.limit as usize };
     let need_conn = || conn.ok_or_else(|| format!("Data source needs a saved connection ('{}' not found)", src.connection));
     let mut t = match src.kind.as_str() {
+        "list" => csv_text(&src.query, &src.delimiter, limit)?,
         "csv" => csv_file(&src.path, &src.delimiter, limit)?,
         "excel" => excel(&src.path, &src.sheet, limit)?,
         "sqlite" => sql::sqlite(&src.path, &sql::select(src)?, limit)?,
@@ -231,6 +232,12 @@ pub fn sheets(path: &str) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_list() {
+        let src = DataSource { kind: "list".into(), query: "id,copies\nW1,2\nW2,2\n".into(), quantity_column: "copies".into(), ..Default::default() };
+        assert_eq!(load(&src, None).unwrap(), Table { columns: vec!["id".into(), "copies".into()], rows: vec![vec!["W1".into(), "2".into()], vec!["W2".into(), "2".into()]] });
+    }
 
     #[test]
     fn csv_detects_delimiter() {

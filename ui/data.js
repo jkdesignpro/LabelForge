@@ -44,7 +44,7 @@ export function renderDataPanel() {
   const p = $('#datapanel');
   const src = ds();
   if (!src || !src.kind) { p.innerHTML = 'No data source. Labels print from prompts and counters.'; return; }
-  const name = FILE_KINDS.includes(src.kind) ? (src.path.split(/[\\/]/).pop() || 'no file') : `${src.connection || 'no connection'}${src.kind === 'odoo' ? ' · ' + src.model : ''}`;
+  const name = src.kind === 'list' ? 'Typed list' : FILE_KINDS.includes(src.kind) ? (src.path.split(/[\\/]/).pop() || 'no file') : `${src.connection || 'no connection'}${src.kind === 'odoo' ? ' · ' + src.model : ''}`;
   const d = state.data;
   if (!d) { p.innerHTML = `${esc(name)}<br>Not loaded. <button class="small" id="dpload">Load</button>`; $('#dpload').onclick = () => loadData(); return; }
   const on = d.rows.length - d.off.size;
@@ -119,6 +119,9 @@ function renderDataForm(full = true) {
   if (FILE_KINDS.includes(src.kind)) {
     h += `<label>File <span class="row" style="display:flex;gap:4px"><input data-d="path" value="${esc(src.path)}" placeholder="Full path to the file">${TAURI ? '<button type="button" class="small" id="dbrowse">Browse…</button>' : ''}</span></label>`;
   }
+  if (src.kind === 'list') {
+    h += `<label>List <textarea data-d="query" rows="8" placeholder="part,qty&#10;10098101,3&#10;10098102,1">${esc(src.query)}</textarea></label><p class="hint">The first line has the column names. You can paste cells from a spreadsheet. The list is saved in the label.</p>`;
+  }
   if (src.kind === 'csv') {
     h += `<label>Delimiter <select data-d="delimiter">${[['', 'Detect'], [',', 'Comma ,'], [';', 'Semicolon ;'], ['tab', 'Tab'], ['|', 'Bar |']].map(([k, t]) => `<option value="${k}" ${k === src.delimiter ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   }
@@ -191,7 +194,7 @@ function connFields(c) {
   if (c.kind === 'odoo') {
     h += inp('Odoo URL', 'url', 'text', 'placeholder="https://mycompany.odoo.com"') + inp('Database', 'database', 'text', 'placeholder="needed for Odoo before 19 or several databases"');
     h += inp('Login', 'user', 'text', 'placeholder="your Odoo login (e-mail)"');
-    h += inp('API key', 'secret', 'password', 'placeholder="' + (c.name ? 'leave empty to keep the saved key' : 'Odoo: Preferences > Account Security > New API key') + '"');
+    h += inp('API key', 'secret', 'password', 'placeholder="' + (c.name ? 'leave empty to keep the saved key' : 'Odoo: My Preferences > Security > Create API Key') + '"');
     $('#connhint').textContent = 'Data for labels is only read. It uses the JSON-2 API (Odoo 19 and later) and falls back to JSON-RPC for older versions.';
   } else if (c.kind === 'odbc') {
     h += `<label>Connection string <textarea data-c="odbc" rows="2" placeholder="Driver={Microsoft Access Driver (*.mdb, *.accdb)};Dbq=C:\\parts.accdb;">${esc(c.odbc || '')}</textarea></label>`;

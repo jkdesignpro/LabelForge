@@ -22,6 +22,9 @@ EZPL, printer status replies, counter restarts, reprints, printer sharing
 between two LabelForges, print requests over HTTP, the watched folder,
 settings and keychain handling.
 
+0.5 adds: print jobs from Odoo (against a fake server), typed lists and word
+breaks.
+
 ### The Windows parts on Linux
 
 With `mingw-w64` and `wine` the Windows printing code runs without Windows
@@ -41,11 +44,24 @@ PDF" when it is installed.
 `tools/ui-test.cjs` uses the whole interface in a real browser: templates,
 moving and resizing, copy and paste, layers, symbols, SMS-R1 labels, printer
 setup, printing a range to a pretend printer, history and reprint, data, the
-print station, exports and recovery after a crash.
+print station, Odoo jobs, the label makers, exports and recovery after a
+crash. `LF_ONLY=makers` runs only the tests with that word in their name.
 
 ```sh
 cargo build -p labelforge-dev && node tools/ui-test.cjs
 ```
+
+## Odoo
+
+`tools/odoo-test.sh` starts a real Odoo 20 and its database in Docker, runs the
+tests of both Odoo apps, then prints from Odoo through LabelForge to a pretend
+printer, and removes the containers again (about a minute):
+
+```sh
+cargo build -p labelforge-dev && tools/odoo-test.sh
+```
+
+Result on 2026-12-24 (0.5.0): all passed on Odoo 20.0 Community.
 
 ## Live database tests
 

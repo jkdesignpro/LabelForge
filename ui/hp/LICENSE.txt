@@ -1,0 +1,10 @@
+Hazard, supplemental hazard and precautionary statements in 24 languages.
+
+Texts: (c) European Union, https://eur-lex.europa.eu, 1998-2025, CC BY 4.0
+(Regulation (EC) No 1272/2008, Annexes III and IV).
+Collected by the hpstatements contributors
+(https://github.com/mhchem/hpstatements), 2019-2025, CC BY 4.0, and
+@pseinfo/hp-statements 1.1.0, (c) 2026 Paul Koehler, MIT License.
+Not changed by LabelForge.
+
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/legalcode

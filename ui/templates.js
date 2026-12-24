@@ -4,29 +4,29 @@
 import { SHAPES } from './shapes.js';
 import { SYMBOLS } from './symbols.js';
 
-const text = (x, y, w, h, t, size, more = {}) => ({ x_mm: x, y_mm: y, w_mm: w, h_mm: h, kind: { type: 'text', text: t, font: 'Helvetica', size_pt: size, bold: false, italic: false, align: 'left', color: '#000000', inverse: false, ...more } });
-const bold = { bold: true };
-const mid = { align: 'center', valign: 'middle', shrink: true };
-const code = (x, y, w, h, symbology, data, more = {}) => ({ x_mm: x, y_mm: y, w_mm: w, h_mm: h, kind: { type: 'barcode', symbology, data, show_text: true, text_size_pt: 8, qr_ecc: '', columns: 0, maxi_mode: 0, maxi_primary: '', quiet_zone: false, color: '#000000', ...more } });
-const shape = (type, x, y, w, h, more = {}) => ({ x_mm: x, y_mm: y, w_mm: w, h_mm: h, kind: { type, stroke_mm: 0.3, stroke: '#000000', fill: '', radius_mm: 0, cut: false, ...more } });
-const rect = (...a) => shape('rect', ...a);
-const line = (x, y, w, h, mm = 0.3) => shape('line', x, y, w, h, { stroke_mm: mm });
-const solid = (fill, more = {}) => ({ stroke_mm: 0, fill, ...more });
-const cut = (more = {}) => ({ cut: true, stroke_mm: 0, ...more });
+export const text = (x, y, w, h, t, size, more = {}) => ({ x_mm: x, y_mm: y, w_mm: w, h_mm: h, kind: { type: 'text', text: t, font: 'Helvetica', size_pt: size, bold: false, italic: false, align: 'left', color: '#000000', inverse: false, ...more } });
+export const bold = { bold: true };
+export const mid = { align: 'center', valign: 'middle', shrink: true };
+export const code = (x, y, w, h, symbology, data, more = {}) => ({ x_mm: x, y_mm: y, w_mm: w, h_mm: h, kind: { type: 'barcode', symbology, data, show_text: true, text_size_pt: 8, qr_ecc: '', columns: 0, maxi_mode: 0, maxi_primary: '', quiet_zone: false, color: '#000000', ...more } });
+export const shape = (type, x, y, w, h, more = {}) => ({ x_mm: x, y_mm: y, w_mm: w, h_mm: h, kind: { type, stroke_mm: 0.3, stroke: '#000000', fill: '', radius_mm: 0, cut: false, ...more } });
+export const rect = (...a) => shape('rect', ...a);
+export const line = (x, y, w, h, mm = 0.3) => shape('line', x, y, w, h, { stroke_mm: mm });
+export const solid = (fill, more = {}) => ({ stroke_mm: 0, fill, ...more });
+export const cut = (more = {}) => ({ cut: true, stroke_mm: 0, ...more });
 const outline = (key) => SHAPES.find((s) => s[0] === key)[2];
-const symbol = (name, x, y, size, color = '#000000') => ({ x_mm: x, y_mm: y, w_mm: size, h_mm: size, name, kind: { type: 'image', path: '', data_uri: 'data:image/svg+xml;base64,' + btoa(SYMBOLS.find((s) => s.name === name).svg.replaceAll('#000', color)) } });
-const ask = (name, prompt, def = '', rules = {}) => ({ name, source: 'prompt', prompt, default: def, rules });
+export const symbol = (name, x, y, size, color = '#000000') => ({ x_mm: x, y_mm: y, w_mm: size, h_mm: size, name, kind: { type: 'image', path: '', data_uri: 'data:image/svg+xml;base64,' + btoa(SYMBOLS.find((s) => s.name === name).svg.replaceAll('#000', color)) } });
+export const ask = (name, prompt, def = '', rules = {}) => ({ name, source: 'prompt', prompt, default: def, rules });
 const date = (name, pattern = '{DD}/{MM}/{YYYY}', more = {}) => ({ name, source: 'date', pattern, offset_days: 0, offset_months: 0, ...more });
 const counter = (name, id, pattern, more = {}) => ({ name, source: 'global', counter: id, pattern, step: 1, reset: '', ...more });
 const serial = (name, pattern) => ({ name, source: 'serial', pattern, start: 1, step: 1 });
 
-const label = (name, width_mm, height_mm, objects, variables = [], more = {}) => ({
+export const label = (name, width_mm, height_mm, objects, variables = [], more = {}) => ({
   name,
   label: { schema: 1, name, width_mm, height_mm, corner_radius_mm: 2, dpi: 600, layers: [], variables, objects: objects.map((o, i) => ({ id: o.kind.type + (i + 1), rotation: 0, locked: false, ...o })), ...more },
 });
 // Ribbon colours of the Rebo SMS-R1, and its label settings.
 const YELLOW = '#ffe70e', RED = '#de0d10', GREEN = '#117827', BLUE = '#16368d', WHITE = '#ffffff';
-const sms = (tape) => ({ model: 'sms-r1', dpi: 300, tape, corner_radius_mm: 0 });
+export const sms = (tape) => ({ model: 'sms-r1', dpi: 300, tape, corner_radius_mm: 0 });
 
 export const TEMPLATES = [
   label('Raw material tag', 100, 60, [

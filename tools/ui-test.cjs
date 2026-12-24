@@ -34,7 +34,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   p.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
   p.on('dialog', (d) => d.accept());
   let failed = 0;
+  // Only the tests with this in their name: LF_ONLY=makers node tools/ui-test.cjs
+  const only = process.env.LF_ONLY;
   const test = async (name, fn) => {
+    if (only && !name.includes(only)) return;
     try {
       await fn();
       assert.deepStrictEqual(problems, []);
@@ -460,6 +463,61 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await p.click('[data-act=print]');
     assert.equal(await p.inputValue('[data-p=var1]'), 'Jo');
     await p.click('#printdlg menu button[value=cancel]');
+  });
+
+  await test('makers: every one makes a label without a problem', async () => {
+    await blank();
+    await p.selectOption('[data-l=model]', '');
+    for (const [key, about] of [['pipe', /ASME A13.1/], ['ghs', /safety data sheet/], ['sign', /ISO 7010/], ['lockout', /asked each time/], ['wire', /20 wires, 40 labels/], ['strip', /20 terminals/]]) {
+      await p.click('[data-act=new]');
+      await p.click(`[data-maker=${key}]`);
+      await p.waitForSelector('#makeok:not([disabled])');
+      assert.match(await p.textContent('#makeinfo'), about);
+      assert.equal(await p.textContent('#makeerr'), '', key);
+      await shot('maker-' + key);
+      await p.click('#makeok');
+      await p.waitForSelector('#startdlg', { state: 'hidden' });
+      await settle();
+      assert.deepStrictEqual(await st('s.errors'), [], key);
+    }
+    // The wire list came along as data.
+    await p.click('[data-act=new]');
+    await p.click('[data-maker=wire]');
+    await p.fill('[data-m=ids]', 'X1:08-11, L1, PE, 100-20');
+    await p.waitForFunction(() => document.querySelector('#makeinfo').textContent.startsWith('7 wires, 14 labels'));
+    await p.click('#makeok');
+    await p.waitForFunction(() => /7.* of 7 records/.test(document.querySelector('#datapanel').textContent));
+    assert.deepStrictEqual(await st('s.data.rows.map((r) => r[0])'), ['X1:08', 'X1:09', 'X1:10', 'X1:11', 'L1', 'PE', '100-20']);
+  });
+
+  await test('makers: chemical label rules, and ribbons and cut lines for the SMS-R1', async () => {
+    const rules = await p.evaluate(async () => {
+      const { classify, parseCodes } = await import('/makers.js');
+      const book = await (await fetch('/hp/en.json')).json();
+      const c = (s) => { const r = classify(s.split(' ')); return `${r.signal} ${r.pictograms.join(' ')}`; };
+      const known = Object.keys(book.H).filter((k) => /^H\d{3}$/.test(k) && !classify([k]).signal);
+      return [c('H225 H319 H336'), c('H314 H315 H319 H335'), c('H301 H302 H411'), c('H334 H317 H319'), c('H318 H315'), c('H300+H310'), c('H360FD'), known.join(' '), parseCodes('h225, p305 + P351+p338', book).map((x) => x[0]).join(' ')];
+    });
+    assert.deepStrictEqual(rules, ['D GHS02 GHS07', 'D GHS05 GHS07', 'D GHS06 GHS09', 'D GHS08', 'D GHS05', 'D GHS06', 'D GHS08', 'H230 H231 H362 H411 H412 H413', 'H225 P305+P351+P338']);
+    await p.click('[data-act=new]');
+    await p.click('[data-maker=ghs]');
+    await p.fill('[data-m=h]', 'H999');
+    await p.waitForFunction(() => document.querySelector('#makeerr').textContent === 'There is no statement H999');
+    assert(await p.isDisabled('#makeok'));
+    await p.click('#makedlg button[value=cancel]');
+    await p.click('#startdlg button[value=cancel]');
+    await blank();
+    await p.selectOption('[data-l=model]', 'sms-r1');
+    await p.click('[data-act=new]');
+    await p.click('[data-maker=pipe]');
+    await p.selectOption('[data-m=standard]', 'DIN 2403');
+    await p.selectOption('[data-m=din]', '4 Flammable gases');
+    await p.waitForFunction(() => document.querySelector('#makeinfo').textContent.includes('ribbon colours of the SMS-R1'));
+    await p.click('#makeok');
+    await p.waitForSelector('#startdlg', { state: 'hidden' });
+    await settle();
+    assert.deepStrictEqual(await st('[s.label.model, s.errors.length, s.label.objects.filter((o) => o.kind.cut).length, s.sms.cut, s.sms.ribbons.slice().sort().join()]'), ['sms-r1', 0, 1, true, 'Black,Red,Yellow']);
+    await shot('maker-sms');
   });
 
   await test('exports: PNG, PDF, SVG and saving', async () => {

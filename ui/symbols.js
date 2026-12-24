@@ -1,7 +1,10 @@
 // LabelForge symbol library: LabelForge's own simple line artwork, free to
 // use under the GNU AGPL v3 or later like the rest of the app. These are
 // general pictograms, not certified safety signs: where a standard (for
-// example ISO 7010) is required, use the official artwork.
+// example ISO 7010) is required, use the official artwork. The GHS
+// diamonds at the end are the official ones, see ghs.js.
+
+import { GHS } from './ghs.js';
 
 const line = (w) => `fill="none" stroke="#000" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"`;
 const S = line(6);
@@ -12,7 +15,7 @@ const CIRCLE = `<circle cx="50" cy="50" r="40" ${S}/>`;
 // White pictogram on a solid disc; recolour it blue for a mandatory sign.
 const ppe = (body) => `<circle cx="50" cy="50" r="48" ${F}/>${body}`;
 
-const GROUPS = ['Safety', 'Protective equipment', 'Handling', 'Shop', 'Machine controls', 'Drawing', 'Geometric tolerances', 'Electrical', 'Arrows', 'General'];
+const GROUPS = ['Safety', 'Protective equipment', 'Handling', 'Shop', 'Machine controls', 'Drawing', 'Geometric tolerances', 'Electrical', 'Arrows', 'General', 'GHS'];
 
 export const SYMBOLS = [
   ['Warning', 'Safety', `${TRI}<rect x="46" y="36" width="8" height="28" rx="2" ${F}/><circle cx="50" cy="74" r="5" ${F}/>`],
@@ -98,4 +101,5 @@ export const SYMBOLS = [
   ['Centre of gravity', 'Handling', `<circle cx="50" cy="50" r="28" ${S}/><path d="M50 50 V22 A28 28 0 0 1 78 50 Z M50 50 V78 A28 28 0 0 1 22 50 Z" ${F}/><path d="M50 4 V96 M4 50 H96" ${line(4)}/>`],
   ['Heavy load', 'Handling', `<path d="M24 40 H76 L90 90 H10 Z" ${F}/><circle cx="50" cy="26" r="13" ${S}/>`],
 ].map(([name, group, body]) => ({ name, group, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${body}</svg>` }))
+  .concat(Object.entries(GHS).map(([code, [name, svg]]) => ({ name: `${code} ${name}`, group: 'GHS', svg })))
   .sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));

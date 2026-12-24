@@ -138,52 +138,61 @@ pub struct Line {
 }
 
 /// Break spans into lines: at `\n` always, and at spaces when `wrap_mm` is
-/// set (a word longer than the line is split between characters).
+/// set. A word longer than the line is split, after a `/` or `-` if it has one
+/// and between letters if not.
 pub fn layout(spans: &[Span], family: &str, size_mm: f64, wrap_mm: Option<f64>) -> Vec<Line> {
+    layout_words(spans, family, size_mm, wrap_mm).0
+}
+
+/// The lines, and whether a word had to be split between letters.
+fn layout_words(spans: &[Span], family: &str, size_mm: f64, wrap_mm: Option<f64>) -> (Vec<Line>, bool) {
     let w = |s: &Span| measure(family, s.bold, s.italic, size_mm, &s.text);
     let mut lines = vec![Line { spans: vec![], width: 0.0 }];
+    let mut split = false;
     // Words: (text, style) pieces, each ending in its trailing space if any.
     for sp in spans {
+        let width = |t: &str| measure(family, sp.bold, sp.italic, size_mm, t);
         for (k, para) in sp.text.split('\n').enumerate() {
             if k > 0 {
                 lines.push(Line { spans: vec![], width: 0.0 });
             }
-            let words: Vec<&str> = para.split_inclusive(' ').collect();
-            for word in words {
-                let piece = Span { text: word.to_string(), ..sp.clone() };
-                let pw = w(&piece);
-                let line = lines.last_mut().unwrap();
-                let trimmed = Span { text: word.trim_end().to_string(), ..sp.clone() };
-                let fits = match wrap_mm {
-                    None => true,
-                    Some(max) => line.width + w(&trimmed) <= max + 1e-6 || line.spans.is_empty(),
-                };
-                if fits {
-                    // A single word wider than the line: split it by characters.
-                    if let Some(max) = wrap_mm.filter(|&m| line.spans.is_empty() && w(&trimmed) > m) {
-                        let mut chunk = String::new();
-                        for c in word.chars() {
-                            let mut t = chunk.clone();
-                            t.push(c);
-                            if !chunk.is_empty() && measure(family, sp.bold, sp.italic, size_mm, t.trim_end()) > max {
-                                let s = Span { text: std::mem::take(&mut chunk), ..sp.clone() };
-                                let l = lines.last_mut().unwrap();
-                                l.width += w(&s);
-                                l.spans.push(s);
-                                lines.push(Line { spans: vec![], width: 0.0 });
-                            }
-                            chunk.push(c);
-                        }
-                        let s = Span { text: chunk, ..sp.clone() };
-                        let l = lines.last_mut().unwrap();
-                        l.width += w(&s);
-                        l.spans.push(s);
-                    } else {
-                        line.width += pw;
-                        line.spans.push(piece);
+            for word in para.split_inclusive(' ') {
+                let mut rest = word;
+                if let Some(max) = wrap_mm.map(|m| m + 1e-6) {
+                    let line = lines.last().unwrap();
+                    if !line.spans.is_empty() && line.width + width(word.trim_end()) > max {
+                        lines.push(Line { spans: vec![], width: 0.0 });
                     }
-                } else {
-                    lines.push(Line { spans: vec![piece], width: pw });
+                    while width(rest.trim_end()) > max && lines.last().unwrap().spans.is_empty() {
+                        // As many characters as fit, at least one.
+                        let mut end = 0;
+                        for (i, c) in rest.char_indices() {
+                            let next = i + c.len_utf8();
+                            if end > 0 && width(rest[..next].trim_end()) > max {
+                                break;
+                            }
+                            end = next;
+                        }
+                        match rest[..end].rfind(['/', '-', '\\', '_', ',', ';']) {
+                            Some(i) if i > 0 => end = i + 1,
+                            _ => split = true,
+                        }
+                        let s = Span { text: rest[..end].to_string(), ..sp.clone() };
+                        let line = lines.last_mut().unwrap();
+                        line.width = w(&s);
+                        line.spans.push(s);
+                        rest = &rest[end..];
+                        if rest.is_empty() {
+                            break;
+                        }
+                        lines.push(Line { spans: vec![], width: 0.0 });
+                    }
+                }
+                if !rest.is_empty() {
+                    let piece = Span { text: rest.to_string(), ..sp.clone() };
+                    let line = lines.last_mut().unwrap();
+                    line.width += w(&piece);
+                    line.spans.push(piece);
                 }
             }
         }
@@ -200,7 +209,7 @@ pub fn layout(spans: &[Span], family: &str, size_mm: f64, wrap_mm: Option<f64>) 
             }
         }
     }
-    lines
+    (lines, split)
 }
 
 /// Height of `n` lines: the first is one font size, each next adds a line.
@@ -213,17 +222,30 @@ pub fn block_height(n: usize, size_mm: f64, spacing: f64) -> f64 {
 }
 
 /// Lay out text, shrinking the font (down to `min_mm`) until it fits the
-/// box when `shrink` is on. Returns the font size used and the lines.
+/// box when `shrink` is on. Words are only split between letters when even the
+/// smallest size does not fit whole words. Returns the font size used and the
+/// lines.
 pub fn fit(spans: &[Span], family: &str, size_mm: f64, box_w: f64, box_h: f64, wrap: bool, shrink: bool, spacing: f64, min_mm: f64) -> (f64, Vec<Line>) {
-    let mut size = size_mm;
-    loop {
-        let lines = layout(spans, family, size, if wrap { Some(box_w) } else { None });
-        let fits = lines.iter().all(|l| l.width <= box_w + 1e-6) && block_height(lines.len(), size, spacing) <= box_h + 1e-6;
-        if !shrink || fits || size <= min_mm {
-            return (size, lines);
-        }
-        size = (size * 0.94).max(min_mm);
+    let at = |size: f64| layout_words(spans, family, size, wrap.then_some(box_w));
+    if !shrink {
+        return (size_mm, at(size_mm).0);
     }
+    for whole_words in [true, false] {
+        let mut size = size_mm;
+        loop {
+            let (lines, split) = at(size);
+            let fits = lines.iter().all(|l| l.width <= box_w + 1e-6) && block_height(lines.len(), size, spacing) <= box_h + 1e-6;
+            if fits && !(whole_words && split) {
+                return (size, lines);
+            }
+            if size <= min_mm {
+                break;
+            }
+            size = (size * 0.94).max(min_mm);
+        }
+    }
+    let size = min_mm.min(size_mm);
+    (size, at(size).0)
 }
 
 #[cfg(test)]
@@ -253,6 +275,10 @@ mod tests {
         // A long word is split.
         let long = layout(&parse_rich("ABCDEFGHIJKLMNOPQRSTUVWXYZ", false, false), "Helvetica", 3.0, Some(10.0));
         assert!(long.len() > 1 && long.iter().all(|l| l.width <= 10.0 + 1e-6));
+        // Also when it is not the first word, and after a slash if there is one.
+        let said = |t: &str, mm: f64| layout(&parse_rich(t, false, false), "Helvetica", 3.0, Some(mm)).iter().map(|l| l.spans.iter().map(|s| s.text.as_str()).collect::<String>()).collect::<Vec<_>>();
+        assert_eq!(said("P260 Dust/Fumes/Gas/Mist now", 18.0), vec!["P260", "Dust/Fumes/", "Gas/Mist", "now"]);
+        assert!(layout(&parse_rich("P260 ABCDEFGHIJKLMNOPQRSTUVWXYZ", false, false), "Helvetica", 3.0, Some(10.0)).iter().all(|l| l.width <= 10.0 + 1e-6));
     }
 
     #[test]
@@ -263,5 +289,8 @@ mod tests {
         assert!(lines[0].width <= 20.0 + 1e-6);
         let (same, _) = fit(&spans, "Helvetica", 10.0, 20.0, 10.0, false, false, 1.2, 1.0);
         assert_eq!(same, 10.0);
+        // Wrapped text gets smaller before a word is split between letters.
+        let (small, lines) = fit(&parse_rich("Rotating parts", false, false), "Helvetica", 30.0, 30.0, 60.0, true, true, 1.2, 1.0);
+        assert!(small < 10.0 && lines.len() == 2 && lines[0].spans[0].text == "Rotating", "{small} {lines:?}");
     }
 }

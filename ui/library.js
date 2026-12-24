@@ -4,6 +4,7 @@
 import { $, $$, TAURI, ask, blankLabel, call, catalog, esc, state, status, why } from './core.js';
 import { forgetRecent, mutate, openPath, recentFiles, startFrom } from './app.js';
 import { openConnections } from './data.js';
+import { renderMakerButtons } from './makers.js';
 import { ROLLS, SHEETS, SMS_R1 } from './stock.js';
 import { SYMBOLS } from './symbols.js';
 import { TEMPLATES } from './templates.js';
@@ -220,6 +221,7 @@ export async function openStart() {
     { name: 'Machine shop part tag', note: '100 x 50 mm', label: async () => JSON.parse(await call('example_label')) },
     ...TEMPLATES.map((t) => ({ name: t.name, note: `${t.label.width_mm} x ${t.label.height_mm} mm`, label: () => structuredClone(t.label) })),
   ];
+  renderMakerButtons();
   const recent = recentFiles();
   $('#recent').innerHTML = recent.length ? recent.map((r, i) => `<li data-recent="${i}" title="${esc(r.path)}">${esc(r.name)}</li>`).join('') : `<li class="hint">${TAURI ? 'Labels you open or save show here.' : ''}</li>`;
   $('#tplgrid').innerHTML = starts.map((t, i) => `<button type="button" data-tpl="${i}"><span class="thumb"></span><b>${esc(t.name)}</b><small>${esc(t.note)}</small></button>`).join('');

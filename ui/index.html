@@ -149,7 +149,7 @@
   <form method="dialog" class="form" id="dataform">
     <h2>Data source</h2>
     <label>Type <select data-d="kind">
-      <option value="">None</option><option value="csv">CSV / text file</option><option value="excel">Excel / ODS spreadsheet</option>
+      <option value="">None</option><option value="list">A list typed here</option><option value="csv">CSV / text file</option><option value="excel">Excel / ODS spreadsheet</option>
       <option value="sqlite">SQLite database file</option><option value="postgres">PostgreSQL</option><option value="mysql">MySQL / MariaDB</option>
       <option value="sqlserver">Microsoft SQL Server</option><option value="odbc">ODBC / Access (Windows)</option><option value="odoo">Odoo</option></select></label>
     <div id="datafields"></div>
@@ -215,8 +215,16 @@
 <dialog id="startdlg" class="wide">
   <form method="dialog">
     <h2>New label</h2>
-    <div class="startcols"><div><h3>Start from</h3><div id="tplgrid"></div></div><div><h3>Recent</h3><ul id="recent"></ul></div></div>
+    <div class="startcols"><div><h3>Make a</h3><div id="makerbtns"></div><h3>Start from</h3><div id="tplgrid"></div></div><div><h3>Recent</h3><ul id="recent"></ul></div></div>
     <menu><button type="button" id="savetpl" title="Keep the label you are working on as a template">Save this label as a template</button><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="makedlg" class="wide">
+  <form method="dialog" class="form">
+    <h2 id="maketitle"></h2>
+    <div class="makecols"><div id="makefields"></div><div><div id="makeview"></div><p id="makeinfo" class="hint"></p><p id="makeerr" class="err"></p></div></div>
+    <menu><button type="button" id="makeok" class="primary">Make the label</button><button value="cancel">Cancel</button></menu>
   </form>
 </dialog>
 

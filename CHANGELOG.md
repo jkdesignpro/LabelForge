@@ -2,6 +2,33 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.0] - 2026-12-24
+
+Print from Odoo, and labels that make themselves.
+
+### Added
+- **Print from Odoo 20**: an app for Odoo (`odoo/`) with a *Print label* button
+  on products, lots, transfers, stock, locations, contacts and manufacturing
+  orders. LabelForge fetches the jobs, prints them and reports back. Can print
+  by itself when a transfer or order is done, and writes printed serial
+  numbers back to Odoo. See docs/ODOO.md. For Odoo.sh or your own server:
+  Odoo Online does not accept extra apps.
+- **Label makers** in *New…*: pipe markers, chemical labels (GHS/CLP) in 24
+  languages, safety signs, lockout tags, wire and cable labels, and terminal
+  strips. See docs/MAKERS.md.
+- The nine GHS diamonds in the symbol library.
+- Data source *A list typed here*: type or paste a table, kept in the label.
+
+### Changed
+- Wrapped text that shrinks to fit gets smaller before it splits a word.
+- Long words such as `dust/fumes/gas` break after a slash or dash.
+
+### Fixed
+- Printers through a Windows driver: the drawing was half a dot off, which
+  made some bars a dot too wide or narrow.
+- Odoo 20: the usual fields for manufacturing orders and lots did not exist.
+- Wrapped text: a long word that was not the first on its line ran out of the box.
+
 ## [0.4.0] - 2026-12-24
 
 Printing for the whole shop.

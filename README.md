@@ -13,17 +13,20 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.4
+## What works in 0.5
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
   sheet stock (several labels per page, skip used positions); 17 templates to
   start from, plus your own.
+- **Label makers** for pipe markers (ASME A13.1, DIN 2403, BS 1710), chemical
+  labels (GHS/CLP, 24 languages), safety signs, lockout tags, wire and cable
+  labels and terminal strips; see [docs/MAKERS.md](docs/MAKERS.md).
 - **Objects**: text (wrap, shrink-to-fit, rich text, alignment, inverse,
   curved round a circle), rectangle, ellipse, line, 17 ready-made shapes, any
   outline from an SVG file, pictures (embedded or a file path with variables),
   and 56 barcode types including QR, Data Matrix, GS1-128, GS1 DataBar,
   PDF417, Aztec and postal codes. Bars are snapped to whole printer dots.
-- **Symbols**: 81 built-in (safety, protective equipment, handling, shop,
+- **Symbols**: 90 built-in (GHS diamonds, safety, protective equipment, handling, shop,
   machine controls, drawing and geometric tolerance symbols), a searchable
   offline library of 7,000+ icons, and your own folders of SVG, PNG or JPEG
   files, on this computer or the network. SVG artwork can be recoloured.
@@ -40,7 +43,7 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   gives `LF-2611-0042-A`. Number, base-36 and letter counters, date tokens, and
   GS1 mod 10, Luhn and mod 43 check digits.
 - **Data**: CSV, Excel/ODS, SQLite, PostgreSQL, MySQL/MariaDB, SQL Server,
-  ODBC/Access (Windows) and Odoo. Filter records, take the label count from a
+  ODBC/Access (Windows), Odoo, or a list typed in the label. Filter records, take the label count from a
   column, tick which records print. Passwords stay in the system keychain.
 - **Printing**: direct to Zebra (ZPL), Godex (EZPL) and TSC (TSPL) printers
   over the network or USB with status check, to any other installed printer
@@ -48,6 +51,10 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   and reprint any earlier run with the same numbers from the print history.
 - **Rebo SMS-R1** print and cut: ribbon and tape colours, cut lines and
   checks; see [docs/SMS-R1.md](docs/SMS-R1.md).
+- **Odoo**: a *Print label* button in Odoo 20 on products, lots, transfers,
+  locations, contacts and manufacturing orders, printing by itself when a
+  transfer or order is done, and printed serial numbers written back; see
+  [docs/ODOO.md](docs/ODOO.md).
 - **Print station**: a big, simple screen for the people who print. Pick a
   label, scan a record, print. Labels cannot be changed there.
 - **Sharing and automation**: use the printers of another computer, print from
@@ -56,8 +63,8 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 - **Export**: PNG, PDF (whole run) and SVG. Label files are `.lfl` (JSON).
 
 **NOT PROVEN** on real hardware or servers yet: the Rebo SMS-R1, EZPL, TSPL,
-cutter/peel modes, RFID, Godex printers through ZPL emulation, SQL Server,
-Access and a live Odoo. See the [roadmap](docs/PLAN.md#releases).
+cutter/peel modes, RFID, Godex printers through ZPL emulation, SQL Server and
+Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
 
 ## Install
 
@@ -146,8 +153,9 @@ number and material asked at print time, today's date, a Code 128 serial
 | `ui` | Designer interface (plain HTML/CSS/JavaScript, no build step). |
 | `crates/labelforge-dev` | Small local server to run the UI in a browser for testing. Not shipped. |
 | `tools` | Barcode and interface tests, icon library builder. |
+| `odoo` | The two Odoo apps: labels, and labels for manufacturing. |
 | `examples` | Example labels. |
-| `docs` | Plan/roadmap, SMS-R1, automation and testing notes. |
+| `docs` | Plan/roadmap, makers, Odoo, SMS-R1, automation and testing notes. |
 
 ## Testing
 
@@ -164,9 +172,11 @@ decoder; see [docs/TESTING.md](docs/TESTING.md).
 The icon library is [Material Design Icons](https://pictogrammers.com/library/mdi/)
 7.4.47 by the Pictogrammers (Apache License 2.0, see
 [ui/icons-LICENSE.txt](ui/icons-LICENSE.txt)), without its company logos.
-Barcodes are made by [Zint](https://zint.org.uk) (BSD licence). The safety
-pictures in LabelForge are general pictograms, not certified ISO 7010 or GHS
-signs: put official artwork in your own symbol folder.
+Barcodes are made by [Zint](https://zint.org.uk) (BSD licence). The hazard
+statements are © European Union, CC BY 4.0 (see
+[ui/hp/LICENSE.txt](ui/hp/LICENSE.txt)), and the GHS diamonds are artwork of
+the UNECE. The other safety pictures are general pictograms, not certified ISO
+7010 signs: put official artwork in your own symbol folder.
 
 ## Changes
 

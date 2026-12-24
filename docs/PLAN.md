@@ -66,7 +66,12 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ 81 own symbols, including geometric tolerances, surface finish, projection, protective equipment and handling (0.3).
 - ✅ 7,000+ icon library (Material Design Icons), searchable and offline (0.3).
 - ✅ Own folders of SVG, PNG and JPEG files, local or on the network; recolouring (0.3).
-- 💭 Welding symbols; official ISO 7010 and GHS sets (their licences differ per picture, so for now add them to your own folder).
+- ✅ GHS diamonds (0.5).
+- 💭 Welding symbols; official ISO 7010 set (the licences differ per picture, so for now add them to your own folder).
+
+### Label makers
+- ✅ Pipe markers, chemical labels (GHS/CLP), safety signs, lockout tags, wire and cable labels, terminal strips (0.5).
+- 💭 Arc flash, tanks and ducts, floor marking.
 
 ### Barcodes and 2D codes
 - ✅ 56 types through Zint, including GS1-128, GS1 DataBar, UPC, ITF-14, Codabar, QR, Micro QR, Data Matrix, GS1 Data Matrix, PDF417, Aztec, MaxiCode, HIBC and postal codes.
@@ -75,15 +80,15 @@ Status: ✅ done, 🔜 planned, 💭 later.
 ### Variable data
 - ✅ Variables: prompts with input rules, fixed, serial patterns, global counters, date/time with offsets, formulas, data columns.
 - ✅ Counter memory between runs and computers (shared counter folder).
-- ✅ Data sources: CSV, Excel, ODS, SQLite, PostgreSQL, MySQL/MariaDB, SQL Server, ODBC/Access.
+- ✅ Data sources: CSV, Excel, ODS, SQLite, PostgreSQL, MySQL/MariaDB, SQL Server, ODBC/Access, a typed list (0.5).
 - ✅ Record filter, record selection, quantity per record, copies.
 - ✅ Counter restart every day, week, month or year; remembered answers (0.3).
 - 💭 Printer-side counting.
 
 ### Odoo integration
 - ✅ Connect with URL, database, login and API key (JSON-2 API, JSON-RPC fallback). Read products, lots, locations, manufacturing orders, deliveries or any model, with a domain filter.
-- 🔜 Print from an Odoo selection (a button in Odoo).
-- 💭 Write back printed serials/lots to Odoo.
+- ✅ *Print label* button in Odoo 20, printing by itself when a transfer or order is done, printed serials and lots written back (0.5; Odoo.sh or own server).
+- 💭 The same for Odoo Online, which does not accept extra apps: LabelForge would look for new documents itself.
 
 ### Printing
 - ✅ System driver printing with sheets; direct ZPL/TSPL over network and USB queues; printer setup (dpi, darkness, speed, media, offsets, tear/peel/cut), test label, RFID EPC (ZPL).
@@ -101,7 +106,9 @@ Status: ✅ done, 🔜 planned, 💭 later.
 | 0.2 ✅ | 56 barcode types, PNG/PDF export, formulas, global counters, conditions, data sources and Odoo, designer tools, stock and sheets, symbols, direct ZPL/TSPL, print history. |
 | 0.3 ✅ | Designer upgrades, layers, cut lines, symbol and icon libraries, templates, Rebo SMS-R1, native EZPL, any installed printer, status, reprints, counter restarts. |
 | 0.4 ✅ | Print station, shared printers, HTTP and watched-folder printing. Released together with 0.3. |
-| 0.5 | Fixes from Jacob's Godex and SMS-R1, Odoo print button, print queue, permissions. |
+| 0.5 ✅ | Odoo print button, automatic printing and write-back; label makers for pipes, chemicals, signs, lockout and wires. |
+| 0.6 | Users and passwords, label versions and approval; tables, bullet lists and PDF pictures; fixes from the first Godex and SMS-R1 prints. |
+| Later | Batch header and end labels, double-sided; print queue, backup printer, email alerts; scales and own forms; printing from a phone or browser; SATO and Honeywell languages. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 
 Every change goes in [CHANGELOG.md](../CHANGELOG.md) and ships with a version number.

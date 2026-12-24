@@ -26,7 +26,7 @@ first.
 ## Connect LabelForge
 
 1. In Odoo, make an API key: your picture > **My Preferences** > **Security** >
-   **New API Key**. The user needs the right *LabelForge: print station*;
+   **Create API Key**. The user needs the right *LabelForge: print station*;
    inventory administrators have it.
 2. In LabelForge, set up your printers, and open **Settings**.
 3. Choose the **labels folder**. Odoo can print the labels in it.
