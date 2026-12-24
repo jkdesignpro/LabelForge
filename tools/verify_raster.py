@@ -29,7 +29,7 @@ for DPI in [int(a) for a in sys.argv[1:]] or [203, 300, 600]:
     counts = {"PASS": 0, "FAIL": 0, "SKIP": 0}
     for s in syms:
         key = s["key"]
-        png = base64.b64decode(post("png", {"label": label(s), "dpi": DPI}))
+        png = base64.b64decode(post("png", {"req": {"label": label(s), "dpi": DPI}}))
         got = [r.text for r in zxingcpp.read_barcodes(Image.open(io.BytesIO(png)))]
         w = norm(DECODED.get(key, s["example"]))
         ok = any(norm(g) == w or norm(g).upper() == w.upper() or (key == "codabar" and norm(g).strip("ABCD") == w.strip("ABCD"))

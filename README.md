@@ -13,36 +13,51 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.2
+## What works in 0.4
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
-  sheet stock (several labels per page, skip used positions).
-- **Objects**: text (wrap, shrink-to-fit, rich text, alignment, inverse),
-  rectangle, ellipse, line, images (embedded or a picture file path with
-  variables), 30 built-in symbols, and 56 barcode types including QR, Data
-  Matrix, GS1-128, GS1 DataBar, PDF417, Aztec and postal codes. Bars are
-  snapped to whole printer dots.
-- **Designer**: drag, resize, free rotation, multi-select (Shift-click or drag
-  a box), align and distribute, group, lock, show-if conditions, anchoring to
-  other objects, mm rulers, snap, zoom, undo/redo.
+  sheet stock (several labels per page, skip used positions); 17 templates to
+  start from, plus your own.
+- **Objects**: text (wrap, shrink-to-fit, rich text, alignment, inverse,
+  curved round a circle), rectangle, ellipse, line, 17 ready-made shapes, any
+  outline from an SVG file, pictures (embedded or a file path with variables),
+  and 56 barcode types including QR, Data Matrix, GS1-128, GS1 DataBar,
+  PDF417, Aztec and postal codes. Bars are snapped to whole printer dots.
+- **Symbols**: 81 built-in (safety, protective equipment, handling, shop,
+  machine controls, drawing and geometric tolerance symbols), a searchable
+  offline library of 7,000+ icons, and your own folders of SVG, PNG or JPEG
+  files, on this computer or the network. SVG artwork can be recoloured.
+- **Designer**: drag, resize from any side, turn, grid, line-up guides,
+  multi-select, align, space out, group, lock, layers, copy and paste between
+  labels (and pictures or text from other programs), print conditions,
+  anchoring, rulers, zoom, undo/redo, checks for text that does not fit and
+  unsaved work kept after a crash.
 - **Variables**, used as `{name}`: fixed, asked when printing (with input
-  rules and pick lists), serial patterns, global counters shared by several
-  computers, date/time with offsets, formulas, and data source columns.
+  rules, pick lists and remembered answers), serial patterns, global counters
+  shared by several computers (with a daily to yearly restart), date/time with
+  offsets, formulas, and data source columns.
 - **Serial patterns** with prefix and suffix, e.g. `LF-{YY}{MM}-{SEQ:0000}-A`
   gives `LF-2611-0042-A`. Number, base-36 and letter counters, date tokens, and
   GS1 mod 10, Luhn and mod 43 check digits.
 - **Data**: CSV, Excel/ODS, SQLite, PostgreSQL, MySQL/MariaDB, SQL Server,
   ODBC/Access (Windows) and Odoo. Filter records, take the label count from a
   column, tick which records print. Passwords stay in the system keychain.
-- **Printing**: the system print dialog (any printer with a driver, sheets,
-  colour), or direct ZPL/TSPL to label printers over the network or USB, with
-  darkness, speed, offsets, tear/peel/cut and RFID. Every run is logged in the
-  print history.
+- **Printing**: direct to Zebra (ZPL), Godex (EZPL) and TSC (TSPL) printers
+  over the network or USB with status check, to any other installed printer
+  with one click, or through the system print dialog. Print part of a run,
+  and reprint any earlier run with the same numbers from the print history.
+- **Rebo SMS-R1** print and cut: ribbon and tape colours, cut lines and
+  checks; see [docs/SMS-R1.md](docs/SMS-R1.md).
+- **Print station**: a big, simple screen for the people who print. Pick a
+  label, scan a record, print. Labels cannot be changed there.
+- **Sharing and automation**: use the printers of another computer, print from
+  your own software over HTTP, or by dropping a CSV or JSON file in a folder;
+  see [docs/AUTOMATION.md](docs/AUTOMATION.md).
 - **Export**: PNG, PDF (whole run) and SVG. Label files are `.lfl` (JSON).
 
-Not yet proven on real hardware: TSPL, cutter/peel modes, RFID, Godex printers
-through ZPL emulation, SQL Server, Access and a live Odoo. See the
-[roadmap](docs/PLAN.md#releases).
+**NOT PROVEN** on real hardware or servers yet: the Rebo SMS-R1, EZPL, TSPL,
+cutter/peel modes, RFID, Godex printers through ZPL emulation, SQL Server,
+Access and a live Odoo. See the [roadmap](docs/PLAN.md#releases).
 
 ## Install
 
@@ -73,10 +88,11 @@ Run in development mode with `npm run dev`.
 
 ## Usage
 
-1. Start LabelForge and click **Example** to load a machine-shop part tag, or
-   **New** for a blank label. Set the label size on the left.
-2. Add objects from the **Add** list. Drag them on the label; use the corner grip to
-   resize. Edit everything in **Properties** on the right.
+1. Start LabelForge and click **New…** to pick a template (such as the
+   machine-shop part tag) or a blank label. Set the label size on the left.
+2. Add objects from the **Add** list. Drag them on the label; use the handles
+   to resize and turn. Double-click text to edit it. Edit everything else in
+   **Properties** on the right. **Checks** below it says what needs attention.
 3. Add **Variables** and use them in text or barcode data as `{name}`.
    A serial variable with pattern `{part}-{SEQ:0000}` and start 1 gives
    `10098101-0001`, `10098101-0002`, ... when `part` is `10098101`.
@@ -86,9 +102,11 @@ Run in development mode with `npm run dev`.
    ◀ ▶ to preview them.
 5. Click **Print…**, choose a printer, fill in the questions, set the quantity
    (or copies per record), check the first and last label previews, and print.
+   Set each label printer up once under **Printers…** and print a test label.
    *System print dialog* works with any printer: set the paper size to your
-   label size. For direct printing, set the printer up once under **Printers…**
-   and print a test label.
+   label size.
+6. For the people who only print: choose the **labels folder** in
+   **Settings…**, save labels there, and open **Print station**.
 
 Sheet labels: pick the stock with the **…** button next to *Stock* on the left.
 Always print one test sheet on plain paper and hold it against the labels.
@@ -104,38 +122,51 @@ number and material asked at print time, today's date, a Code 128 serial
 | Keys | Action |
 |---|---|
 | Ctrl/⌘ S, Ctrl/⌘ Shift S | Save, Save as |
-| Ctrl/⌘ O | Open |
+| Ctrl/⌘ N, Ctrl/⌘ O | New (templates), open |
 | Ctrl/⌘ P | Print |
 | Ctrl/⌘ Z, Ctrl/⌘ Shift Z | Undo, redo |
-| Ctrl/⌘ D | Duplicate |
+| Ctrl/⌘ C, X, V, D | Copy, cut, paste (also between labels), duplicate |
 | Ctrl/⌘ A | Select all |
 | Ctrl/⌘ G, Ctrl/⌘ Shift G | Group, ungroup |
 | Ctrl/⌘ R, Ctrl/⌘ Shift R | Rotate 90° right, left |
 | Shift-click, drag on empty space | Add to selection, box select |
 | Delete | Delete selected |
-| Arrows, Shift+arrows | Nudge 0.5 mm, 5 mm |
+| Arrows, Shift+arrows, Alt+arrows | Nudge 0.5 mm, 5 mm, 0.1 mm |
+| Alt while dragging | No snapping |
+| Shift while dragging a corner | Keep the proportions (pictures: let go of them) |
+| Ctrl/⌘ mouse wheel | Zoom |
 
 ## Project layout
 
 | Path | What |
 |---|---|
-| `crates/labelforge-core` | Rust engine: label model, barcodes (Zint), patterns, formulas, counters, text layout, rendering, PNG/PDF, printer languages. No UI. |
-| `crates/labelforge-data` | Data sources: CSV, spreadsheets, SQL databases, ODBC, Odoo. |
-| `src-tauri` | Desktop app (Tauri 2): file dialogs, printing, wiring to the core. |
+| `crates/labelforge-core` | Rust engine: label model, barcodes (Zint), patterns, formulas, counters, text layout, rendering, PNG/PDF, printer languages and drivers, printer sharing. No UI. |
+| `crates/labelforge-data` | Data sources, the watched folder, and every command the interface can ask for. |
+| `src-tauri` | Desktop app (Tauri 2): windows, file dialogs, keychain. |
 | `ui` | Designer interface (plain HTML/CSS/JavaScript, no build step). |
 | `crates/labelforge-dev` | Small local server to run the UI in a browser for testing. Not shipped. |
-| `tools` | Barcode verification scripts. |
+| `tools` | Barcode and interface tests, icon library builder. |
 | `examples` | Example labels. |
-| `docs` | Plan/roadmap and testing notes. |
+| `docs` | Plan/roadmap, SMS-R1, automation and testing notes. |
 
 ## Testing
 
 ```sh
 cargo test -p labelforge-core -p labelforge-data
+cargo build -p labelforge-dev && node tools/ui-test.cjs   # the interface, needs Playwright
 ```
 
 Barcode output is also checked by decoding rendered images with an independent
 decoder; see [docs/TESTING.md](docs/TESTING.md).
+
+## Other people's work
+
+The icon library is [Material Design Icons](https://pictogrammers.com/library/mdi/)
+7.4.47 by the Pictogrammers (Apache License 2.0, see
+[ui/icons-LICENSE.txt](ui/icons-LICENSE.txt)), without its company logos.
+Barcodes are made by [Zint](https://zint.org.uk) (BSD licence). The safety
+pictures in LabelForge are general pictograms, not certified ISO 7010 or GHS
+signs: put official artwork in your own symbol folder.
 
 ## Changes
 

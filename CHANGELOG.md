@@ -2,6 +2,76 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.4.0] - 2026-12-24
+
+Printing for the whole shop.
+
+### Added
+- **Print station**: a big, simple screen for the people who print. Shows the
+  labels in the labels folder, asks the questions, finds a record by scanning,
+  and prints. Labels cannot be changed there.
+- **Shared printers**: LabelForge on one computer can offer its printers to
+  the others, protected by an access key kept in the system keychain. Macs and
+  Linux computers can use Windows-only printers this way.
+- **Printing from other software**: over HTTP (`POST /api/print`) or by
+  dropping a CSV or JSON file in a watched folder. See docs/AUTOMATION.md.
+- **Settings**: labels folder, library, counters and history folders (each can
+  be on the network), symbol folders, sharing, and a list of the counters to
+  see or set the next number.
+
+### Changed
+- The desktop app and the browser test version now share all their commands.
+- One LabelForge window per computer; opening a `.lfl` file uses it.
+
+## [0.3.0] - 2026-12-24
+
+A better designer, big symbol libraries and the Rebo SMS-R1. Released
+together with 0.4.0.
+
+### Added
+- **Rebo SMS-R1** print and cut (docs/SMS-R1.md): its 15 ribbon and 30 tape
+  colours, cut lines from any shape or SVG outline, label sizes, five
+  templates, and checks for size, open cut lines, colours that are not a
+  ribbon and lines that are too thin. Prints through Rebo's Windows driver.
+- **Printers**: Godex in its own language (EZPL); any printer installed on
+  the computer with one click, sent as shapes and with the driver's own
+  settings (Windows); *Check status*; ribbon or heat-sensitive setting; turn
+  90 degrees.
+- **Symbols**: 51 new built-in symbols (geometric tolerances, surface
+  texture, projection, protective equipment, machine controls, handling), a
+  searchable offline library of 7,000+ icons, your own folders of SVG, PNG or
+  JPEG files, and recolouring of SVG drawings.
+- **Designer**: handles on every side and for turning, grid with a choice of
+  snap, line-up guides, editing text on the label, copy and paste between
+  labels with their variables, pasting and dropping pictures and text, layers
+  (show, print, lock, condition), object names, drag to reorder, "do not
+  print" objects, same width and height, zoom with the mouse wheel.
+- **Objects**: 17 shapes, outlines from SVG files, text round a circle.
+- **Checks** panel: text that does not fit, bars too narrow for the printer,
+  and more, while you design. Shows the narrowest bar width.
+- **Templates**: 16 new ones plus your own; recent labels.
+- **Print**: only part of a run, and reprint an earlier run with the same
+  numbers, dates and data from the print history, which can now be searched.
+- **Variables**: counters that restart every day, week, month or year;
+  questions that remember the last answer.
+- **Safety net**: unsaved work comes back after a crash, and closing the
+  window asks first. Files are written so that a crash cannot damage them.
+- `.lfl` files open with a double-click.
+
+### Fixed
+- Deleting a printer or connection in the desktop app did not wait for the
+  answer to "are you sure".
+- A data column with the same name as a question now answers it.
+- The print history CSV can no longer start a formula in a spreadsheet.
+
+### Changed
+- The quantity in the print window starts at 1 each time.
+- *Example* is now a template under *New…*.
+
+### NOT PROVEN yet (needs the real thing)
+- The Rebo SMS-R1, EZPL and printer status on a real Godex, and everything
+  listed under 0.2.0.
+
 ## [0.2.0] - 2026-11-27
 
 Everything in the designer, barcode, data and printing areas of the plan.

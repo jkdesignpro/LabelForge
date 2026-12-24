@@ -29,17 +29,17 @@ to dots only when printing, so one label prints correctly at 203, 300 or 600 dpi
 
 Two paths, so almost any printer works:
 
-1. **System driver (raster)**: the label is rendered to a bitmap at the printer's
-   dpi and sent through the operating system print system (CUPS on macOS/Linux,
-   the Windows spooler). Works with every printer that has a driver, including
-   colour printers.
+1. **System driver**: the label is sent as shapes (not a picture) through the
+   printer's own driver (CUPS on macOS/Linux, the Windows print system), either
+   with one click or from the system print dialog. Works with every printer
+   that has a driver, including colour printers and the SMS-R1.
 2. **Direct printer language**: LabelForge writes the printer's own command
    language and sends it raw, over USB (via the OS queue in raw mode) or the
    network (TCP port 9100). The label is sent as one bitmap at the printer's
    resolution, so it matches the designer exactly. Languages:
    - ZPL II (Zebra and many emulations) ✅ 0.2
    - TSPL (TSC and many low-cost printers) ✅ 0.2, not yet proven on a printer
-   - EZPL (Godex) native: later; Godex models with ZPL emulation (such as the RT863i) can use ZPL now
+   - EZPL (Godex) ✅ 0.3, not yet proven on a printer; Godex models with ZPL emulation can also use ZPL
    - DPL (Datamax/Honeywell), later
    - SBPL (SATO), later
 
@@ -47,8 +47,8 @@ Jacob's printers right now:
 
 | Printer | Plan |
 |---|---|
-| Godex RT863i (600 dpi, 105.6 mm print width, USB and Ethernet) | Its datasheet lists EZPL, GEPL, GZPL and GDPL with automatic switching, so LabelForge's direct ZPL should work as is (set the printer to ZPL, 600 dpi). Not yet tested on the printer. Native EZPL later if ZPL has problems. |
-| Rebo Systems SMS-R1 (colour print and cut) | Driver path for colour printing first. Contour cutting needs research into how the SMS-R1 receives cut paths (likely its own software or a cut-line spot colour in PDF). |
+| Godex RT863i (600 dpi, 105.6 mm print width, USB and Ethernet) | Its datasheet lists EZPL, GEPL, GZPL and GDPL with automatic switching, so either the native *Godex (EZPL)* type or ZPL should work (600 dpi). Not yet tested on the printer. |
+| Rebo Systems SMS-R1 (colour print and cut) | Through Rebo's Windows driver, over Ethernet or USB: all 15 ribbons, 30 tapes and cut lines, shared to Mac and Linux. See [SMS-R1.md](SMS-R1.md). Not yet tested on the machine; printing without the driver waits for captured sample jobs. |
 
 ## Feature list (parity target)
 
@@ -59,12 +59,14 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Objects: text (wrap, shrink-to-fit, rich text), barcode, 2D code, line, rectangle, ellipse, image, picture file from a variable path, symbols.
 - ✅ Select, multi-select, box select, move, resize, free rotation, lock, front/back, align, distribute, group.
 - ✅ Snapping, rulers, zoom/fit, undo/redo, duplicate, show-if conditions, anchoring.
-- 🔜 Visible grid, copy/paste between labels, layers, printer-resident fonts.
-- 💭 Curved text, templates gallery.
+- ✅ Grid, line-up guides, copy/paste between labels, layers, curved text, shapes and SVG outlines, cut lines, templates, crash recovery (0.3).
+- 💭 Printer-resident fonts, double-sided labels.
 
 ### Symbol libraries
-- ✅ Built-in library v1: 30 own pictograms (safety, handling, electrical, arrows, general, shop).
-- 🔜 More machine-shop symbols (material, heat treat, thread, tolerance, surface finish), user libraries (import SVG/PNG folders).
+- ✅ 81 own symbols, including geometric tolerances, surface finish, projection, protective equipment and handling (0.3).
+- ✅ 7,000+ icon library (Material Design Icons), searchable and offline (0.3).
+- ✅ Own folders of SVG, PNG and JPEG files, local or on the network; recolouring (0.3).
+- 💭 Welding symbols; official ISO 7010 and GHS sets (their licences differ per picture, so for now add them to your own folder).
 
 ### Barcodes and 2D codes
 - ✅ 56 types through Zint, including GS1-128, GS1 DataBar, UPC, ITF-14, Codabar, QR, Micro QR, Data Matrix, GS1 Data Matrix, PDF417, Aztec, MaxiCode, HIBC and postal codes.
@@ -75,7 +77,8 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Counter memory between runs and computers (shared counter folder).
 - ✅ Data sources: CSV, Excel, ODS, SQLite, PostgreSQL, MySQL/MariaDB, SQL Server, ODBC/Access.
 - ✅ Record filter, record selection, quantity per record, copies.
-- 🔜 Counter reset rules (daily/monthly/yearly), printer-side counting.
+- ✅ Counter restart every day, week, month or year; remembered answers (0.3).
+- 💭 Printer-side counting.
 
 ### Odoo integration
 - ✅ Connect with URL, database, login and API key (JSON-2 API, JSON-RPC fallback). Read products, lots, locations, manufacturing orders, deliveries or any model, with a domain filter.
@@ -85,8 +88,10 @@ Status: ✅ done, 🔜 planned, 💭 later.
 ### Printing
 - ✅ System driver printing with sheets; direct ZPL/TSPL over network and USB queues; printer setup (dpi, darkness, speed, media, offsets, tear/peel/cut), test label, RFID EPC (ZPL).
 - ✅ Print preview (first/last), quantity, start position, batch from data, print history with CSV export.
-- 🔜 Native EZPL, printer-side counters, store artwork in the printer, header/trailer labels.
-- 💭 Print queue and remote print server for the shop floor, print-only operator app, forms, automation.
+- ✅ Native EZPL, any installed printer with one click, printer status, print part of a run, reprint with the same numbers (0.3).
+- ✅ Print station for operators, shared printers, printing over HTTP and from a watched folder (0.4).
+- 🔜 Print queue view, users and permissions for the print station.
+- 💭 Store artwork in the printer, header/trailer labels, custom forms.
 
 ## Releases
 
@@ -94,8 +99,9 @@ Status: ✅ done, 🔜 planned, 💭 later.
 |---|---|
 | 0.1 ✅ | App on 3 platforms, label setup, text/shapes/image, 8 barcode types, variables and serial patterns, save/open `.lfl`, print through system driver, SVG export. |
 | 0.2 ✅ | 56 barcode types, PNG/PDF export, formulas, global counters, conditions, data sources and Odoo, designer tools, stock and sheets, symbols, direct ZPL/TSPL, print history. |
-| 0.3 | Tested on Jacob's Godex and Rebo printers, native EZPL, fixes from real use. |
-| 0.4 | Forms and print-only operator app, Odoo print button, counter reset rules. |
+| 0.3 ✅ | Designer upgrades, layers, cut lines, symbol and icon libraries, templates, Rebo SMS-R1, native EZPL, any installed printer, status, reprints, counter restarts. |
+| 0.4 ✅ | Print station, shared printers, HTTP and watched-folder printing. Released together with 0.3. |
+| 0.5 | Fixes from Jacob's Godex and SMS-R1, Odoo print button, print queue, permissions. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 
 Every change goes in [CHANGELOG.md](../CHANGELOG.md) and ships with a version number.

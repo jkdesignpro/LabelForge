@@ -18,7 +18,7 @@ const post = async (cmd, body) => (await fetch(API + cmd, { method: 'POST', body
     const label = { schema: 1, name: 't', width_mm: 90, height_mm: square ? 60 : 40, corner_radius_mm: 0, dpi: 600, variables: [],
       objects: [{ id: 'b', x_mm: 10, y_mm: 8, w_mm: square ? 44 : 70, h_mm: square ? 44 : 24, rotation: 0, locked: false,
         kind: { type: 'barcode', symbology: s.key, data: s.example, show_text: true, qr_ecc: '', color: '#000000' } }] };
-    const r = await post('render', { label, outline: false });
+    const r = await post('render', { req: { label, outline: false } });
     if (r.errors.length) { console.error('RENDER ERROR', s.key, r.errors); process.exitCode = 1; continue; }
     await p.setContent(`<body style="margin:0;background:#fff">${r.svg.replace('width="90mm"', 'width="1350"').replace(/height="\d+mm"/, '')}</body>`);
     const f = `${s.key}.png`;

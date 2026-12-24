@@ -1,0 +1,71 @@
+# Sharing printers and printing from other software
+
+## Share printers between computers
+
+On the computer with the printers: **Settings → Share printers**, then *Save*.
+It shows an address, a port (9180) and an access key. The computer's firewall
+may ask to allow LabelForge.
+
+On the other computers: **Printers… → Printer type: A printer shared by
+LabelForge on another computer**. Fill in the address and key and click *List
+its printers*.
+
+The traffic is plain HTTP, protected only by the key. Use it on a network you
+trust, never over the internet. Labels that read picture files from a folder
+cannot be printed on a shared printer yet; embedded pictures can.
+
+Shared counters: point *Counters* in Settings at the same network folder on
+every computer, and no number is ever used twice.
+
+## Labels for automatic printing
+
+Choose a **labels folder** in Settings. Every `.lfl` file in it can be printed
+by its name, e.g. `Part tag`, or `Stores/Part tag` in a sub-folder. The same
+folder feeds the print station.
+
+## Print over HTTP
+
+Turn on *Share printers*. Send the access key with every request.
+
+```sh
+curl http://192.168.1.20:9180/api/print \
+  -H "Authorization: Bearer YOUR-KEY" \
+  -d '{"label": "Part tag", "printer": "Godex", "quantity": 2, "values": {"part": "10098101"}}'
+```
+
+| Request | What |
+|---|---|
+| `GET /api/status` | Is it running |
+| `GET /api/printers` | Shared printers |
+| `GET /api/labels` | Labels in the labels folder |
+| `POST /api/print` | Print one label file (below) |
+
+Fields of a print request:
+
+| Field | Meaning |
+|---|---|
+| `label` | Name in the labels folder |
+| `printer` | Name in LabelForge; may be left out if there is only one |
+| `quantity` | Number of labels (1 if left out) |
+| `values` | Answers to the label's questions |
+| `records` | Several records: `[{"values": {"part": "A1"}, "copies": 3}]` |
+
+The answer is the line for the print history, with the number of labels and
+the first and last values (such as the serial numbers that were used), or
+`{"error": "…"}`.
+
+## Print by dropping a file
+
+Turn on *Watch a folder* and choose the folder.
+
+- **`.csv`**: one label per row. Columns `label`, `printer` and `copies` say
+  what to print; every other column is a value. Without a `label` column the
+  file is named after the label: `Part tag.csv`.
+- **`.json`**: a print request as above.
+
+Write the file under another name (such as `.tmp`) and rename it when it is
+complete. LabelForge moves it to `printing`, then to `done` or `failed`; a
+failed file gets a `.txt` with the reason. Files left in `printing` after a
+crash are not printed again by themselves.
+
+Checked with LabelForge's own tests, not yet with a real shop system.

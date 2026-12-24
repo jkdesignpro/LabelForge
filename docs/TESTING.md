@@ -16,6 +16,37 @@ compression (encoded and decoded again), ZPL/TSPL job layout, sending to a
 TCP listener, the print history, CSV/Excel/ODS/SQLite reading and Odoo
 against a fake JSON-2 and JSON-RPC server.
 
+0.3 and 0.4 add: layers, curved text, outlines and cut lines, warnings, vector
+output compared with the normal renderer, SMS-R1 ribbon matching and checks,
+EZPL, printer status replies, counter restarts, reprints, printer sharing
+between two LabelForges, print requests over HTTP, the watched folder,
+settings and keychain handling.
+
+### The Windows parts on Linux
+
+With `mingw-w64` and `wine` the Windows printing code runs without Windows
+(its drawing is compared with the normal renderer):
+
+```sh
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine64
+cargo test -p labelforge-core --target x86_64-pc-windows-gnu --target-dir target/win
+```
+
+On a real Windows computer the tests also print through "Microsoft Print to
+PDF" when it is installed.
+
+## Interface tests
+
+`tools/ui-test.cjs` uses the whole interface in a real browser: templates,
+moving and resizing, copy and paste, layers, symbols, SMS-R1 labels, printer
+setup, printing a range to a pretend printer, history and reprint, data, the
+print station, exports and recovery after a crash.
+
+```sh
+cargo build -p labelforge-dev && node tools/ui-test.cjs
+```
+
 ## Live database tests
 
 Ignored by default. With local test servers (database `lfdb`, table
@@ -50,7 +81,11 @@ EAN-13, EAN-8, ITF, QR, Data Matrix).
 Result on 2026-11-27 (0.2.0, Zint engine): 41 PASS, 0 FAIL, 15 SKIP (types
 zxing-cpp cannot read, such as postal codes). `tools/verify_raster.py` also
 renders through the Rust rasteriser at 203, 300 and 600 dpi and decodes those.
-A ZPL job for the example label (203 dpi) was decoded back to an image and
+
+Result on 2026-12-24 (0.4.0): the same, 41 PASS, 0 FAIL, 15 SKIP, both in the
+browser and through the rasteriser at 203, 300 and 600 dpi.
+
+0.2.0: a ZPL job for the example label (203 dpi) was decoded back to an image and
 its Code 128 and QR codes read correctly.
 
 ## Designer in a browser
@@ -67,6 +102,6 @@ scan the barcodes with a phone or scanner. Record the result here.
 | Date | Version | Printer | Path | Result |
 |---|---|---|---|---|
 | 2026-11-27 | 0.1.0 | (none, Linux desktop app launch check under Xvfb) | n/a | App starts, designer renders through the Rust core |
-| | 0.2.0 | Godex 600 dpi | System driver; direct ZPL (emulation) | not yet tested |
-| | 0.2.0 | Rebo SMS-R1 | System driver | not yet tested |
-| | 0.2.0 | any TSPL printer | Direct TSPL | not yet tested |
+| | 0.4.0 | Godex RT863i (600 dpi) | Godex (EZPL); ZPL emulation; driver | not yet tested |
+| | 0.4.0 | Rebo SMS-R1 | Rebo's Windows driver, see [SMS-R1.md](SMS-R1.md) | not yet tested |
+| | 0.4.0 | any TSPL printer | Direct TSPL | not yet tested |

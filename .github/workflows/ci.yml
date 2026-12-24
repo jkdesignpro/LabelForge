@@ -13,6 +13,32 @@ jobs:
         run: cargo test -p labelforge-core
       - name: Data source tests
         run: cargo test -p labelforge-data
+  interface:
+    # The whole interface in a real browser.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p labelforge-dev
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - run: node tools/ui-test.cjs
+  desktop:
+    # The desktop app has parts that only compile on their own system.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev
+      - run: cargo check -p labelforge
   windows:
     # Builds the Windows-only parts (ODBC/Access, MSVC build of Zint).
     runs-on: windows-latest
