@@ -328,7 +328,10 @@ mod win {
         }
     }
 
-    const NUDGE: f32 = 0.0;
+    /// GDI puts whole coordinates in the middle of a dot, the drawing puts them
+    /// on its edge. Measured on Windows: 3.96% of a test label differs without
+    /// this shift, 0.98% with it. (Wine has no such offset.)
+    const NUDGE: f32 = 0.5;
 
     /// Steps per device dot, so outlines keep more detail than whole dots.
     const FINE: f64 = 16.0;
@@ -454,6 +457,16 @@ mod win {
             fn CreateDIBSection(dc: Hdc, info: *const BitmapHeader, usage: u32, bits: *mut *mut c_void, section: *mut c_void, offset: u32) -> *mut c_void;
         }
 
+        /// Running under Wine, which places dots differently (see [`NUDGE`]).
+        fn wine() -> bool {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetModuleHandleA(name: *const u8) -> *mut std::ffi::c_void;
+                fn GetProcAddress(module: *mut std::ffi::c_void, name: *const u8) -> *mut std::ffi::c_void;
+            }
+            unsafe { !GetProcAddress(GetModuleHandleA(c"ntdll.dll".as_ptr().cast()), c"wine_get_version".as_ptr().cast()).is_null() }
+        }
+
         /// Draw on a Windows bitmap and compare with the normal renderer.
         #[test]
         fn gdi_draws_the_same_label() {
@@ -496,7 +509,7 @@ mod win {
                 let (g, _) = paint(n);
                 report += &format!("nudge {n}: {:.2}% differs, {} dark dots\n", crate::vector::tests::difference(&g, &want) * 100.0, dark(&g));
             }
-            let (got, magenta) = paint(NUDGE);
+            let (got, magenta) = paint(if wine() { 0.0 } else { NUDGE });
             // The cut line is one dot wide all round the 98 x 48 mm outline.
             let round = 2.0 * (98.0 + 48.0) / 25.4 * dpi;
             assert!((magenta as f64 / round - 1.0).abs() < 0.05, "{magenta} cut dots, expected about {round}");
