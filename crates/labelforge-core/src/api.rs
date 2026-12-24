@@ -188,6 +188,75 @@ pub fn render_run(req: &RunRequest) -> Result<Vec<RenderResponse>, String> {
     Ok(out)
 }
 
+/// A value that a label takes from outside: a question or a data column.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Needed {
+    pub name: String,
+    /// `prompt` or `field`.
+    pub kind: String,
+    pub default: String,
+}
+
+/// The values a label takes, and the names of the numbers it makes itself.
+pub fn label_values(label: &Label) -> (Vec<Needed>, Vec<String>) {
+    let (mut needs, mut makes): (Vec<Needed>, Vec<String>) = Default::default();
+    let mut add = |name: &str, kind: &str, default: &str| {
+        if !name.is_empty() && !needs.iter().any(|n| n.name == name) {
+            needs.push(Needed { name: name.into(), kind: kind.into(), default: default.into() });
+        }
+    };
+    for v in &label.variables {
+        match &v.source {
+            VarSource::Prompt { default, .. } => add(&v.name, "prompt", default),
+            VarSource::Field { column, default } => add(if column.is_empty() { &v.name } else { column }, "field", default),
+            VarSource::Serial { .. } | VarSource::Global { .. } => makes.push(v.name.clone()),
+            // Often made from a serial number, so it can be the number to keep.
+            VarSource::Formula { .. } => makes.push(v.name.clone()),
+            _ => {}
+        }
+    }
+    // Columns can also be used straight in a text or barcode.
+    for o in &label.objects {
+        let template = match &o.kind {
+            crate::Kind::Text(t) => &t.text,
+            crate::Kind::Barcode(b) => &b.data,
+            _ => continue,
+        };
+        for n in render::names(template) {
+            if !label.variables.iter().any(|v| v.name == n) {
+                add(n, "field", "");
+            }
+        }
+    }
+    (needs, makes)
+}
+
+/// The value called `name` on every label of a run, one list per record.
+/// Counters and time must be set in the run.
+pub fn run_numbers(req: &RunRequest, name: &str) -> Result<Vec<Vec<String>>, String> {
+    let now = parse_time(&req.at)?;
+    let single = [RunRecord { values: HashMap::new(), copies: req.quantity }];
+    let records: &[RunRecord] = if req.records.is_empty() { &single } else { &req.records };
+    let mut index = req.index;
+    records
+        .iter()
+        .map(|rec| {
+            (0..rec.copies)
+                .map(|_| {
+                    let run = Run { index, inputs: Some(&req.inputs), counters: Some(&req.counters), check_rules: true, record: Some(&rec.values) };
+                    index += 1;
+                    resolve(&req.label, &run, now)?.remove(name).ok_or_else(|| format!("The label has no value called '{name}'"))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Now, as it is written in [`RunRequest::at`].
+pub fn time_now() -> String {
+    chrono::Local::now().format(TIME).to_string()
+}
+
 /// Global counters used by a label: the amount one label consumes and the
 /// period the counter is in now (see [`counters::period`]).
 pub fn label_counters(label: &Label) -> Result<HashMap<String, (i64, String)>, String> {
@@ -397,7 +466,7 @@ pub fn print_direct(req: &DirectRequest) -> Result<PrintRecord, String> {
         }
     }
     Ok(PrintRecord {
-        time: chrono::Local::now().format(TIME).to_string(),
+        time: time_now(),
         label: label.name.clone(),
         printer: p.name.clone(),
         count: rendered.len() as u64,
@@ -434,7 +503,7 @@ fn rfid_epc(template: &str, values: &HashMap<String, String>) -> Result<String, 
 pub fn print_and_log(history: &Path, req: &DirectRequest, file: &str, reprint_of: &str) -> Result<PrintRecord, String> {
     let mut req = req.clone();
     if req.run.at.is_none() {
-        req.run.at = Some(chrono::Local::now().format(TIME).to_string());
+        req.run.at = Some(time_now());
     }
     let mut rec = print_direct(&req)?;
     rec.file = file.into();
@@ -447,7 +516,7 @@ pub fn log_dialog_print(history: &Path, run: &RunRequest, file: &str, reprint_of
     let (first, last) = run.only.unwrap_or((1, total));
     let ends = |n| render_run(&RunRequest { only: Some((n, n)), ..run.clone() }).map(|mut v| v.remove(0).values);
     let rec = PrintRecord {
-        time: chrono::Local::now().format(TIME).to_string(),
+        time: time_now(),
         label: run.label.name.clone(),
         file: file.into(),
         printer: "System print dialog".into(),

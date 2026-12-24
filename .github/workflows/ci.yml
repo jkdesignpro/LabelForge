@@ -25,6 +25,17 @@ jobs:
       - run: cargo build -p labelforge-dev
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - run: node tools/ui-test.cjs
+  odoo:
+    # The Odoo app, and printing from a real Odoo to a pretend printer.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p labelforge-dev
+      - run: tools/odoo-test.sh
   desktop:
     # The desktop app has parts that only compile on their own system.
     strategy:

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_label_list" model="ir.ui.view">
+        <field name="name">labelforge.label.list</field>
+        <field name="model">labelforge.label</field>
+        <field name="arch" type="xml">
+            <list create="0">
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="printer_id"/>
+                <field name="copies"/>
+                <field name="auto"/>
+                <field name="save_to" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_label_form" model="ir.ui.view">
+        <field name="name">labelforge.label.form</field>
+        <field name="model">labelforge.label</field>
+        <field name="arch" type="xml">
+            <form create="0">
+                <sheet>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <field name="active" invisible="1"/>
+                    <div class="oe_title"><h1><field name="name"/></h1></div>
+                    <group>
+                        <group string="Printing">
+                            <field name="printer_id" options="{'no_create': True}" required="auto != 'no'"/>
+                            <field name="per"/>
+                            <field name="copies"/>
+                        </group>
+                        <group string="Automatic">
+                            <field name="auto"/>
+                            <field name="product_domain" widget="domain" options="{'model': 'product.product'}" invisible="auto == 'no'"/>
+                        </group>
+                        <group string="Write back to Odoo" invisible="not output_names and save_to == 'no'">
+                            <field name="output_names"/>
+                            <field name="save_to"/>
+                            <field name="save_value" invisible="save_to == 'no'" required="save_to != 'no'"/>
+                            <field name="save_path" invisible="save_to != 'field'" required="save_to == 'field'" placeholder="lot.ref"/>
+                        </group>
+                    </group>
+                    <separator string="What goes on the label"/>
+                    <field name="value_ids">
+                        <list editable="bottom" create="0" delete="0">
+                            <field name="sequence" column_invisible="1"/>
+                            <field name="name"/>
+                            <field name="source"/>
+                            <field name="path" placeholder="product.weight" invisible="source != 'path'" required="source == 'path'"/>
+                            <field name="text" invisible="source not in ('ask', 'text')"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_labels" model="ir.actions.act_window">
+        <field name="name">Labels</field>
+        <field name="res_model">labelforge.label</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No labels yet</p>
+            <p>Labels appear here by themselves when LabelForge is connected: open LabelForge, go to Settings and turn on "Print jobs from Odoo".</p>
+        </field>
+    </record>
+
+    <record id="view_printer_list" model="ir.ui.view">
+        <field name="name">labelforge.printer.list</field>
+        <field name="model">labelforge.printer</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" decoration-muted="not online">
+                <field name="name"/>
+                <field name="station"/>
+                <field name="model"/>
+                <field name="online" widget="boolean"/>
+                <field name="last_seen"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_printers" model="ir.actions.act_window">
+        <field name="name">Label printers</field>
+        <field name="res_model">labelforge.printer</field>
+        <field name="view_mode">list</field>
+    </record>
+</odoo>

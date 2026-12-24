@@ -13,9 +13,9 @@ use std::time::Duration;
 pub fn default_fields(model: &str) -> Vec<&'static str> {
     match model {
         "product.product" | "product.template" => vec!["default_code", "name", "barcode", "list_price"],
-        "stock.lot" => vec!["name", "product_id", "expiration_date"],
+        "stock.lot" => vec!["name", "product_id", "ref"],
         "stock.location" => vec!["complete_name", "barcode"],
-        "mrp.production" => vec!["name", "product_id", "product_qty", "lot_producing_id"],
+        "mrp.production" => vec!["name", "product_id", "product_qty", "origin"],
         "stock.picking" => vec!["name", "partner_id", "scheduled_date", "origin"],
         "res.partner" => vec!["name", "street", "zip", "city", "country_id"],
         _ => vec!["display_name"],
@@ -23,10 +23,7 @@ pub fn default_fields(model: &str) -> Vec<&'static str> {
 }
 
 pub fn read(conn: &Connection, src: &DataSource, limit: usize) -> Result<Table, String> {
-    let base = conn.url.trim().trim_end_matches('/');
-    if !(base.starts_with("https://") || base.starts_with("http://")) {
-        return Err("Odoo: the URL must start with https://".into());
-    }
+    let base = base(conn)?;
     if src.model.trim().is_empty() {
         return Err("Odoo: choose a model, e.g. product.product".into());
     }
@@ -44,12 +41,10 @@ pub fn read(conn: &Connection, src: &DataSource, limit: usize) -> Result<Table, 
     if !domain.is_array() {
         return Err("Odoo: domain must be a JSON list, e.g. [[\"default_code\",\"ilike\",\"ABC\"]]".into());
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into();
-    let records = match json2(&agent, base, conn, model, &domain, &fields, limit) {
+    let agent = agent(60);
+    let new = json2(&agent, base, conn, model, "search_read", &json!({ "domain": domain, "fields": fields, "limit": limit }))
+        .and_then(|v| v.as_array().cloned().ok_or_else(|| "unexpected reply".into()));
+    let records = match new {
         Ok(r) => r,
         Err(e2) => match jsonrpc(&agent, base, conn, model, &domain, &fields, limit) {
             Ok(r) => r,
@@ -59,24 +54,38 @@ pub fn read(conn: &Connection, src: &DataSource, limit: usize) -> Result<Table, 
     Ok(to_table(&fields, &records))
 }
 
-fn json2(agent: &ureq::Agent, base: &str, c: &Connection, model: &str, domain: &Value, fields: &[String], limit: usize) -> Result<Vec<Value>, String> {
+/// Checked address without the last slash.
+fn base(conn: &Connection) -> Result<&str, String> {
+    let base = conn.url.trim().trim_end_matches('/');
+    if base.starts_with("https://") || base.starts_with("http://") { Ok(base) } else { Err("Odoo: the URL must start with https://".into()) }
+}
+
+fn agent(seconds: u64) -> ureq::Agent {
+    ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(seconds))).build().into()
+}
+
+/// Call a method on a model through the JSON-2 API.
+pub fn call(conn: &Connection, model: &str, method: &str, args: &Value) -> Result<Value, String> {
+    json2(&agent(60), base(conn)?, conn, model, method, args)
+}
+
+fn json2(agent: &ureq::Agent, base: &str, c: &Connection, model: &str, method: &str, args: &Value) -> Result<Value, String> {
     let mut req = agent
-        .post(format!("{base}/json/2/{model}/search_read"))
+        .post(format!("{base}/json/2/{model}/{method}"))
         .header("Authorization", format!("bearer {}", c.secret))
         .header("User-Agent", "LabelForge");
     if !c.database.trim().is_empty() {
         req = req.header("X-Odoo-Database", c.database.trim());
     }
-    let mut resp = req
-        .send_json(json!({ "domain": domain, "fields": fields, "limit": limit }))
-        .map_err(|e| e.to_string())?;
+    let mut resp = req.send_json(args).map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}, not JSON ({e})"))?;
+    // A job list can be longer than the 10 MB that ureq reads by default.
+    let v: Value = resp.body_mut().with_config().limit(200 * 1024 * 1024).read_json().map_err(|e| format!("HTTP {status}, not JSON ({e})"))?;
     if status != 200 {
         let msg = v.get("message").and_then(Value::as_str).unwrap_or("error");
         return Err(format!("HTTP {status}: {msg}"));
     }
-    v.as_array().cloned().ok_or_else(|| "unexpected reply".into())
+    Ok(v)
 }
 
 fn rpc(agent: &ureq::Agent, base: &str, service: &str, method: &str, args: Value) -> Result<Value, String> {
@@ -131,13 +140,13 @@ fn to_table(fields: &[String], records: &[Value]) -> Table {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
     /// A tiny HTTP server: `answer(path, body) -> (status, json)`.
-    fn mock(answer: fn(&str, &Value) -> (u16, Value)) -> String {
+    pub(crate) fn mock(answer: impl Fn(&str, &Value) -> (u16, Value) + Send + 'static) -> String {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -169,7 +178,7 @@ mod tests {
         format!("http://{addr}")
     }
 
-    fn conn(url: String) -> Connection {
+    pub(crate) fn conn(url: String) -> Connection {
         Connection { kind: "odoo".into(), url, database: "shop".into(), user: "jacob".into(), secret: "KEY".into(), ..Default::default() }
     }
 

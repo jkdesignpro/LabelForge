@@ -2,6 +2,7 @@
 //! dialogs. The desktop app and the browser test server share this, so both
 //! behave the same.
 
+use crate::odoo_jobs::{self, Poller, Station};
 use crate::watch::Watcher;
 use crate::Connection;
 use labelforge_core::api;
@@ -39,6 +40,13 @@ pub struct Settings {
     /// Print files dropped in `watch_dir` (see [`crate::watch`]).
     pub watch: bool,
     pub watch_dir: String,
+    /// Print jobs from Odoo (see [`odoo_jobs`]), with this saved connection.
+    pub odoo_jobs: bool,
+    pub odoo_connection: String,
+    /// Name of this computer in Odoo. Empty = the system's name for it.
+    pub station: String,
+    /// Made once; tells computers apart when they have the same name.
+    pub station_key: String,
 }
 
 /// What the app needs from the system it runs on.
@@ -55,12 +63,15 @@ struct Services {
     server: Option<remote::Server>,
     server_error: String,
     watcher: Option<Watcher>,
+    /// The poller, what it was started with, and why it could not start.
+    odoo: Option<(Poller, String)>,
+    odoo_error: String,
 }
 
 struct Inner {
     host: Box<dyn Host>,
     services: Mutex<Services>,
-    /// Latest results of the watched folder, newest first.
+    /// Latest results of the watched folder and Odoo, newest first.
     log: Mutex<VecDeque<Value>>,
     settings_file: Mutex<()>,
 }
@@ -161,13 +172,47 @@ impl App {
         v.watcher = None;
         if s.watch && !s.watch_dir.trim().is_empty() {
             let (a, b) = (self.clone(), self.clone());
-            v.watcher = Some(crate::watch::start(PathBuf::from(s.watch_dir.trim()), move || a.offer(), move |r| {
-                let mut log = b.0.log.lock().unwrap_or_else(|e| e.into_inner());
-                let (ok, text) = match r { Ok(t) => (true, t), Err(t) => (false, t) };
-                log.push_front(json!({ "time": chrono::Local::now().format("%H:%M:%S").to_string(), "ok": ok, "text": text }));
-                log.truncate(50);
-            }));
+            v.watcher = Some(crate::watch::start(PathBuf::from(s.watch_dir.trim()), move || a.offer(), move |r| b.log(r)));
         }
+        v.odoo_error.clear();
+        if !s.odoo_jobs {
+            v.odoo = None;
+            return;
+        }
+        match self.station(&s) {
+            Ok(at) => {
+                // Changing another setting must not interrupt a print job.
+                let with = format!("{}\n{}\n{}\n{}", json!(at.conn), at.conn.secret, at.name, at.key);
+                if v.odoo.as_ref().is_none_or(|(_, w)| *w != with) {
+                    v.odoo = None;
+                    let (a, b) = (self.clone(), self.clone());
+                    v.odoo = Some((odoo_jobs::start(at, move || a.offer(), move |r| b.log(r)), with));
+                }
+            }
+            Err(e) => {
+                v.odoo = None;
+                v.odoo_error = e;
+            }
+        }
+    }
+
+    fn log(&self, r: Result<String, String>) {
+        let mut log = self.0.log.lock().unwrap_or_else(|e| e.into_inner());
+        let (ok, text) = match r { Ok(t) => (true, t), Err(t) => (false, t) };
+        log.push_front(json!({ "time": chrono::Local::now().format("%H:%M:%S").to_string(), "ok": ok, "text": text }));
+        log.truncate(50);
+    }
+
+    /// Who this computer is to Odoo.
+    fn station(&self, s: &Settings) -> Result<Station, String> {
+        let conn = self.connection(&s.odoo_connection).filter(|c| c.kind == "odoo").ok_or("Choose the Odoo connection")?;
+        let mut key = s.station_key.clone();
+        if key.is_empty() {
+            key = remote::new_key()?;
+            self.change_settings(|s| s.station_key = key.clone())?;
+        }
+        let name = if s.station.trim().is_empty() { odoo_jobs::computer_name() } else { s.station.trim().into() };
+        Ok(Station { conn, name, key, dir: self.0.host.data_dir()? })
     }
 
     /// Give a remote printer its access key.
@@ -232,11 +277,13 @@ impl App {
                     s.connections.push(c);
                     s.connections.sort_by_key(|x| x.name.to_lowercase());
                 })?;
+                self.apply_services();
                 Ok(Value::Null)
             }
             "delete_connection" => {
                 let _ = host.set_secret(&format!("connection:{}", text(a, "name")), "");
                 self.change_settings(|s| s.connections.retain(|x| x.name != text(a, "name")))?;
+                self.apply_services();
                 Ok(Value::Null)
             }
             "test_connection" => {
@@ -255,13 +302,13 @@ impl App {
                 let mut v = out(&s)?;
                 v["defaults"] = json!({
                     "counter_dir": folder("", &data, "counters"), "history_dir": folder("", &data, "history"),
-                    "library_dir": folder("", &data, "library"), "share_port": remote::PORT,
+                    "library_dir": folder("", &data, "library"), "share_port": remote::PORT, "station": odoo_jobs::computer_name(),
                 });
                 Ok(v)
             }
             "save_settings" => {
                 let n: Settings = get(a, "settings")?;
-                self.change_settings(|s| *s = Settings { printers: std::mem::take(&mut s.printers), connections: std::mem::take(&mut s.connections), ..n })?;
+                self.change_settings(|s| *s = Settings { printers: std::mem::take(&mut s.printers), connections: std::mem::take(&mut s.connections), station_key: std::mem::take(&mut s.station_key), ..n })?;
                 if self.settings().share && host.secret("share").is_none_or(|k| k.is_empty()) {
                     host.set_secret("share", &remote::new_key()?)?;
                 }
@@ -273,7 +320,7 @@ impl App {
                 Ok(json!({
                     "running": v.server.is_some(), "error": v.server_error, "port": v.server.as_ref().map(|s| s.port),
                     "address": own_address(), "key": host.secret("share").unwrap_or_default(),
-                    "watching": v.watcher.is_some(), "log": *self.0.log.lock().unwrap_or_else(|e| e.into_inner()),
+                    "watching": v.watcher.is_some(), "odoo": v.odoo.as_ref().map(|(p, _)| p.state()), "odoo_error": v.odoo_error, "log": *self.0.log.lock().unwrap_or_else(|e| e.into_inner()),
                 }))
             }
             "new_share_key" => {

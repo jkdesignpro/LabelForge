@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod odoo;
+pub mod odoo_jobs;
 mod sql;
 pub mod watch;
 

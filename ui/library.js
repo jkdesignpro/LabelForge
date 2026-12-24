@@ -3,6 +3,7 @@
 
 import { $, $$, TAURI, ask, blankLabel, call, catalog, esc, state, status, why } from './core.js';
 import { forgetRecent, mutate, openPath, recentFiles, startFrom } from './app.js';
+import { openConnections } from './data.js';
 import { ROLLS, SHEETS, SMS_R1 } from './stock.js';
 import { SYMBOLS } from './symbols.js';
 import { TEMPLATES } from './templates.js';
@@ -258,7 +259,7 @@ $('#savetpl').onclick = async () => {
 };
 
 // ---------- settings ----------
-let set = null, setDone = null;
+let set = null, setDone = null, setTimer = 0;
 const FOLDERS = [
   ['labels_dir', 'Labels folder', 'For the print station and for printing by name. Sub-folders become groups.'],
   ['library_dir', 'My library', 'Your own symbols and templates. A shared folder gives everyone the same ones.'],
@@ -274,7 +275,13 @@ function renderSettings() {
     <p class="hint">Lets LabelForge on other computers, and your own programs, print on the printers set up here. The traffic is not encrypted: use it only on a network you trust.</p>
     <label>Port <input type="number" min="1" max="65535" data-s="share_port" value="${set.share_port || set.defaults.share_port}"></label><div id="sharestate"></div>
     <label class="check">Watch a folder <input type="checkbox" data-s="watch" ${set.watch ? 'checked' : ''}></label>
-    ${row('watch_dir', 'Watched folder', 'Other software drops a CSV or JSON file here and LabelForge prints it. The labels come from the labels folder.')}<div id="watchlog" class="datapreview"></div>`;
+    ${row('watch_dir', 'Watched folder', 'Other software drops a CSV or JSON file here and LabelForge prints it. The labels come from the labels folder.')}`;
+  const odoos = set.connections.filter((c) => c.kind === 'odoo').map((c) => c.name);
+  $('#setodoo').innerHTML = `<label class="check">Print jobs from Odoo <input type="checkbox" data-s="odoo_jobs" ${set.odoo_jobs ? 'checked' : ''}></label>
+    <p class="hint">Print from products, lots, transfers and orders in Odoo, on the printers of this computer. Needs the LabelForge app in your own Odoo (see docs/ODOO.md) and the labels folder.</p>
+    <label>Connection <span class="row"><select data-s="odoo_connection"><option value="">${odoos.length ? 'Choose…' : 'No Odoo connection yet'}</option>${odoos.map((n) => `<option ${n === set.odoo_connection ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><button type="button" class="small" id="odooconn">Connections…</button></span></label>
+    <label>This computer is called <input data-s="station" value="${esc(set.station || '')}" placeholder="${esc(set.defaults.station)}"></label><div id="odoostate"></div>`;
+  $('#odooconn').onclick = () => openConnections(set.odoo_connection, 'odoo');
   if ($('#addsymdir')) $('#addsymdir').onclick = async () => { const d = await call('pick_folder'); if (d) { set.symbol_dirs.push(d); renderSettings(); renderShare(); } };
 }
 async function renderShare() {
@@ -282,6 +289,11 @@ async function renderShare() {
   $('#sharestate').innerHTML = s.error ? `<p class="err">${esc(s.error)}</p>`
     : s.running ? `<label>Address <input readonly value="${esc(s.address || 'this computer')}  port ${s.port}"></label><label>Access key <span class="row"><input readonly value="${esc(s.key)}"><button type="button" class="small" id="newkey">New key</button></span></label>` : '';
   if ($('#newkey')) $('#newkey').onclick = async () => { if (await ask('Make a new key? Every computer that uses the old key must get the new one.')) { await call('new_share_key'); renderShare(); } };
+  renderLog(s);
+}
+function renderLog(s) {
+  $('#odoostate').innerHTML = s.odoo_error ? `<p class="err">${esc(s.odoo_error)}</p>` : !s.odoo ? ''
+    : s.odoo.error ? `<p class="err">Odoo: ${esc(s.odoo.error)}</p>` : `<p class="ok">${s.odoo.connected ? 'Connected to Odoo, waiting for print jobs.' : 'Connecting to Odoo…'}</p>`;
   $('#watchlog').innerHTML = s.log.length ? `<table>${s.log.map((l) => `<tr><td>${esc(l.time)}</td><td class="${l.ok ? '' : 'err'}">${esc(l.text)}</td></tr>`).join('')}</table>` : '';
 }
 async function renderCounters() {
@@ -297,6 +309,8 @@ export async function openSettings(done) {
     $('#setdlg').showModal();
     $('#setabout').textContent = `LabelForge ${await call('version')}. Free software under the GNU AGPL v3 or later. Icon library: Material Design Icons (Apache 2.0).`;
     await Promise.all([renderShare(), renderCounters()]);
+    clearInterval(setTimer);
+    setTimer = setInterval(() => call('share_status').then(renderLog).catch(() => {}), 2000);
   } catch (e) { $('#seterr').textContent = why(e); if (!$('#setdlg').open) status(why(e), true); }
 }
 $('#setdlg').addEventListener('change', (e) => {
@@ -323,6 +337,8 @@ $('#setsave').onclick = async () => {
   const m = $('#seterr');
   try {
     if (set.watch && !set.labels_dir) throw new Error('Choose the labels folder too: watched files name the label to print');
+    if (set.odoo_jobs && !set.labels_dir) throw new Error('Choose the labels folder too: Odoo prints the labels that are in it');
+    if (set.odoo_jobs && !set.odoo_connection) throw new Error('Choose the Odoo connection to print jobs from');
     const { defaults, printers, connections, ...settings } = set;
     await call('save_settings', { settings });
     set = await call('get_settings');
@@ -331,4 +347,13 @@ $('#setsave').onclick = async () => {
     m.className = 'ok'; m.textContent = 'Saved.';
   } catch (e) { m.className = 'err'; m.textContent = why(e); }
 };
-$('#setdlg').addEventListener('close', () => { const f = setDone; setDone = null; if (f) f(); });
+// A connection was added while the settings were open.
+$('#conndlg').addEventListener('close', () => {
+  if (!$('#setdlg').open) return;
+  set.connections = state.connections;
+  const odoos = set.connections.filter((c) => c.kind === 'odoo');
+  if (!set.odoo_connection && odoos.length === 1) set.odoo_connection = odoos[0].name;
+  renderSettings();
+  renderShare();
+});
+$('#setdlg').addEventListener('close', () => { clearInterval(setTimer); const f = setDone; setDone = null; if (f) f(); });

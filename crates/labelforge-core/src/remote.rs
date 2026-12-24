@@ -68,6 +68,12 @@ static PRINTING: Mutex<()> = Mutex::new(());
 
 /// Print a label file by name.
 pub fn print_ticket(offer: &Offer, t: &Ticket) -> Result<PrintRecord, String> {
+    print_tracked(offer, t, "").map(|(r, _)| r)
+}
+
+/// The same, and return the value called `track` (empty = none) of every
+/// label, one list per record.
+pub fn print_tracked(offer: &Offer, t: &Ticket, track: &str) -> Result<(PrintRecord, Vec<Vec<String>>), String> {
     let dir = offer.labels_dir.as_ref().ok_or("No labels folder is set in Settings")?;
     let want = t.label.trim().trim_end_matches(".lfl");
     if want.is_empty() {
@@ -93,8 +99,14 @@ pub fn print_ticket(offer: &Offer, t: &Ticket) -> Result<PrintRecord, String> {
     run.counters = api::peek_counters(&offer.counter_dir, &run.label)?;
     api::render_run(&run)?;
     let _one = PRINTING.lock().unwrap_or_else(|e| e.into_inner());
+    run.at = Some(api::time_now());
+    if !track.is_empty() {
+        api::run_numbers(&run, track)?;
+    }
     run.counters = api::reserve_counters(&offer.counter_dir, &run.label, total as u32)?;
-    api::print_and_log(&offer.history_dir, &DirectRequest { run, printer }, &item.path, "")
+    let numbers = if track.is_empty() { Vec::new() } else { api::run_numbers(&run, track)? };
+    let rec = api::print_and_log(&offer.history_dir, &DirectRequest { run, printer }, &item.path, "")?;
+    Ok((rec, numbers))
 }
 
 // ---------- server ----------

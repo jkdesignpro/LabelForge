@@ -383,6 +383,62 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await p.click('#stexit');
   });
 
+  await test('Odoo: connect in the settings, print a job, report back', async () => {
+    const calls = [];
+    const server = require('http').createServer((q, r) => {
+      let b = '';
+      q.on('data', (d) => { b += d; }).on('end', () => {
+        const method = q.url.split('/').pop(), args = JSON.parse(b);
+        calls.push([method, args]);
+        const jobs = calls.filter((c) => c[0] === 'take').length === 1 ? [{ id: 7, label: 'odoo-tag', printer: 'Odoo test', track: 'sn', records: [{ values: { part: 'X-99' }, copies: 2 }] }] : [];
+        r.setHeader('Content-Type', 'application/json');
+        r.end(JSON.stringify(method === 'take' ? jobs : true));
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const net = require('net').createServer((c) => { let t = ''; c.on('data', (d) => { t += d; }).on('end', () => { calls.push(['printed', t]); c.end(); }); });
+    await new Promise((r) => net.listen(0, '127.0.0.1', r));
+    const labels = path.join(tmp, 'odoo-labels');
+    fs.mkdirSync(labels, { recursive: true });
+    fs.copyFileSync(path.join(__dirname, '../examples/part-tag.lfl'), path.join(labels, 'odoo-tag.lfl'));
+    await api('save_printer', { printer: { name: 'Odoo test', host: '127.0.0.1', port: net.address().port }, old_name: '' });
+    try {
+      await p.click('[data-act=settings]');
+      await p.fill('#setdlg [data-s=labels_dir]', labels);
+      await p.check('#setdlg [data-s=odoo_jobs]');
+      await p.click('#odooconn');
+      await p.fill('#connform [data-c=name]', 'Shop Odoo');
+      await p.fill('#connform [data-c=url]', `http://127.0.0.1:${server.address().port}`);
+      await p.fill('#connform [data-c=secret]', 'KEY');
+      await p.click('#connsave');
+      await p.waitForFunction(() => document.querySelector('#connpick').value === 'Shop Odoo');
+      await p.click('#conndlg menu button[value=cancel]');
+      await p.waitForFunction(() => document.querySelector('#setdlg [data-s=odoo_connection]').value === 'Shop Odoo');
+      await p.fill('#setdlg [data-s=station]', 'Bench 3');
+      await p.click('#setsave');
+      await p.waitForSelector('#odoostate .ok:has-text("Connected to Odoo")');
+      await p.waitForSelector('#watchlog td:has-text("2 labels printed")');
+      await shot('odoo');
+      const of = (m) => calls.find((c) => c[0] === m)[1];
+      assert.equal(of('register').station, 'Bench 3');
+      assert.deepEqual(of('register').labels.map((l) => l.name), ['odoo-tag']);
+      assert.equal(of('printed').split('^XA').length, 3);
+      assert.equal(of('report').results[0].numbers[0].length, 2);
+      await p.uncheck('#setdlg [data-s=odoo_jobs]');
+      await p.click('#setsave');
+      await p.waitForSelector('#odoostate', { state: 'attached' });
+      await p.waitForFunction(() => !document.querySelector('#odoostate').textContent);
+      const n = calls.length;
+      await wait(3500);
+      assert.equal(calls.length, n, 'it stops asking');
+      await p.click('#setdlg menu button[value=cancel]');
+    } finally {
+      await api('delete_printer', { name: 'Odoo test' });
+      server.close();
+      net.close();
+    }
+  });
+
   await test('variables: counter restart, remembered answers, input rules', async () => {
     await blank();
     await p.click('[data-add=text]');

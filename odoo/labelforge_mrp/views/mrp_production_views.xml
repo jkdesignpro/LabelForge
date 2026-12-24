@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_print_mrp_production" model="ir.actions.act_window">
+        <field name="name">Print label</field>
+        <field name="res_model">labelforge.print</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+        <field name="binding_model_id" ref="mrp.model_mrp_production"/>
+        <field name="binding_view_types">list,kanban,form</field>
+    </record>
+
+    <record id="view_production_form" model="ir.ui.view">
+        <field name="name">mrp.production.form.labelforge</field>
+        <field name="model">mrp.production</field>
+        <field name="inherit_id" ref="mrp.mrp_production_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header" position="inside">
+                <button name="%(labelforge.action_print)d" string="Print label" type="action" invisible="state in ('draft', 'cancel')" groups="base.group_user"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

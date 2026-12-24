@@ -1,0 +1,12 @@
+id,name,model_id,group_id/id,operation,domain
+access_label_user,labelforge.label user,labelforge.label,base.group_user,r,
+access_label_manager,labelforge.label manager,labelforge.label,stock.group_stock_manager,rud,
+access_value_user,labelforge.value user,labelforge.value,base.group_user,r,
+access_value_manager,labelforge.value manager,labelforge.value,stock.group_stock_manager,rud,
+access_printer_user,labelforge.printer user,labelforge.printer,base.group_user,r,
+access_printer_manager,labelforge.printer manager,labelforge.printer,stock.group_stock_manager,rud,
+access_job_user,labelforge.job own jobs,labelforge.job,base.group_user,r,"[('create_uid', '=', user.id)]"
+access_job_manager,labelforge.job manager,labelforge.job,stock.group_stock_manager,rd,
+job_company_rule,labelforge.job multi-company,labelforge.job,,r,"[('company_id', 'in', company_ids + [False])]"
+access_print_user,labelforge.print user,labelforge.print,base.group_user,crud,
+access_print_answer_user,labelforge.print.answer user,labelforge.print.answer,base.group_user,crud,

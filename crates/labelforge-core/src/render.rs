@@ -256,21 +256,28 @@ fn title(o: &Object) -> &str {
     if o.name.trim().is_empty() { &o.id } else { &o.name }
 }
 
-/// Names used as `{name}` in a template that have no value.
-fn missing(template: &str, values: &HashMap<String, String>, info: &mut Info) {
+/// Names used as `{name}` in a template.
+pub fn names(template: &str) -> Vec<&str> {
+    let mut out = Vec::new();
     let mut rest = template;
     while let Some(i) = rest.find(['{', '}']) {
         rest = &rest[i..];
         if rest.starts_with("{{") || rest.starts_with("}}") {
             rest = &rest[2..];
         } else if let (true, Some(end)) = (rest.starts_with('{'), rest.find('}')) {
-            if !values.contains_key(&rest[1..end]) {
-                info.warnings.push(format!("there is no variable or column called {}", &rest[..=end]));
-            }
+            out.push(&rest[1..end]);
             rest = &rest[end + 1..];
         } else {
             rest = &rest[1..];
         }
+    }
+    out
+}
+
+/// Names used in a template that have no value.
+fn missing(template: &str, values: &HashMap<String, String>, info: &mut Info) {
+    for n in names(template).into_iter().filter(|n| !values.contains_key(*n)) {
+        info.warnings.push(format!("there is no variable or column called {{{n}}}"));
     }
 }
 

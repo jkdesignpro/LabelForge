@@ -192,7 +192,7 @@ function connFields(c) {
     h += inp('Odoo URL', 'url', 'text', 'placeholder="https://mycompany.odoo.com"') + inp('Database', 'database', 'text', 'placeholder="needed for Odoo before 19 or several databases"');
     h += inp('Login', 'user', 'text', 'placeholder="your Odoo login (e-mail)"');
     h += inp('API key', 'secret', 'password', 'placeholder="' + (c.name ? 'leave empty to keep the saved key' : 'Odoo: Preferences > Account Security > New API key') + '"');
-    $('#connhint').textContent = 'LabelForge only reads from Odoo. It uses the JSON-2 API (Odoo 19+) and falls back to JSON-RPC for older versions.';
+    $('#connhint').textContent = 'Data for labels is only read. It uses the JSON-2 API (Odoo 19 and later) and falls back to JSON-RPC for older versions.';
   } else if (c.kind === 'odbc') {
     h += `<label>Connection string <textarea data-c="odbc" rows="2" placeholder="Driver={Microsoft Access Driver (*.mdb, *.accdb)};Dbq=C:\\parts.accdb;">${esc(c.odbc || '')}</textarea></label>`;
     h += inp('User', 'user') + inp('Password', 'secret', 'password', 'placeholder="leave empty to keep the saved one"');
@@ -205,7 +205,7 @@ function connFields(c) {
   }
   $('#connfields').innerHTML = h;
 }
-function openConnections(name, kind) {
+export function openConnections(name, kind) {
   const pick = $('#connpick');
   pick.innerHTML = `<option value="">New connection…</option>` + state.connections.map((c) => `<option ${c.name === name ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   editConnection(state.connections.find((c) => c.name === name) || { name: '', kind: kind && kind !== 'sqlite' ? kind : 'postgres', host: '', port: DEFAULT_PORTS[kind] || 0, database: '', user: '', odbc: '', url: '', tls: false });
