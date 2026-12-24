@@ -250,3 +250,14 @@ button.huge:disabled { background: #b9b5ac; border-color: #b9b5ac; cursor: defau
 #stmsg.ok { background: #1e6b2f; color: #fff; }
 #stmsg.err { background: var(--err); color: #fff; }
 .big { font-size: 24px; color: var(--muted); }
+
+/* Parts of a label: front, back, header and end label. */
+.parts { display: inline-flex; }
+.parts[hidden] { display: none; }
+.parts button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); background: #efede8; cursor: pointer; margin-left: -1px; }
+.parts button:first-child { margin-left: 0; border-radius: 3px 0 0 3px; }
+.parts button:last-child { border-radius: 0 3px 3px 0; }
+.parts button.on { background: var(--accent, #1a73e8); border-color: var(--accent, #1a73e8); color: #fff; }
+#partsdlg { width: min(520px, 94vw); }
+#partsdlg .form label { grid-template-columns: 190px 1fr; }
+#partsdlg .form label.check { grid-template-columns: 190px auto; }

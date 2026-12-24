@@ -78,6 +78,24 @@ function printJob() {
   run.cut_lines = $('#pcut').checked;
   return { run, total };
 }
+/** What a run prints besides its labels: header and end labels, and backs. */
+export async function extras(run, printerName) {
+  const L = run.label, b = L.batch || {};
+  const out = [];
+  if (b.header || b.tail || b.split) {
+    const p = await call('run_plan', { req: run });
+    const each = [b.header && 'a header label', b.tail && 'an end label'].filter(Boolean).join(' and ');
+    out.push(`${p.batches} ${p.batches === 1 ? 'batch' : 'batches'}${each ? `, each with ${each}: ${plural(p.headers + p.tails, 'label')} more` : ''}.`);
+  }
+  if (L.two_sided) {
+    const p = state.printers.find((x) => x.name === printerName);
+    out.push(!p ? 'Both sides: choose two-sided printing in the print dialog.'
+      : p.connection === 'remote' ? 'Both sides: printed the way the printer on the other computer can.'
+        : p.language === 'driver' ? 'Both sides: the printer driver is asked to turn the page.'
+          : 'This printer prints one side: the back of each label comes out as the next label.');
+  }
+  return out.join(' ');
+}
 let previewSeq = 0;
 async function updatePrintPreview() {
   const seq = ++previewSeq;
@@ -97,11 +115,15 @@ async function updatePrintPreview() {
     const one = (n) => {
       let i = n - 1, record = {};
       for (const r of run.records || []) { if (i < r.copies) { record = r.values; break; } i -= r.copies; }
+      // With batches a label shows its place in its batch, which only the whole run knows.
+      const b = run.label.batch || {};
+      if (b.header || b.tail || b.split) return call('run_label', { req: { ...run, only: null, at: run.at || null }, n });
       // outline: false applies the input rules, so problems show before printing.
       return call('render', { req: { label: run.label, inputs: run.inputs, index: (run.index || 0) + n - 1, outline: false, counters: run.counters, record, at: run.at || null } });
     };
-    const [first, last] = await Promise.all([one(from), one(to)]);
+    const [first, last, more] = await Promise.all([one(from), one(to), extras(run, $('#pprinter').value)]);
     if (seq !== previewSeq) return;
+    $('#pbatch').textContent = more;
     $('#pfirst').innerHTML = first.svg;
     $('#plast').innerHTML = last.svg;
     const errs = [...new Set([...first.errors, ...last.errors])];
@@ -124,7 +146,7 @@ export function openPrint(old = null) {
   $('#pqty').value = 1;
   $('#pskip').value = $('#pstart').value = 0;
   $('#pfrom').value = $('#pto').value = '';
-  $('#pwarn').textContent = '';
+  $('#pwarn').textContent = $('#pbatch').textContent = '';
   $('#printdlg').returnValue = '';
   $('#printdlg').showModal();
   updatePrintPreview();

@@ -5,9 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Current `.lfl` schema version. Bump when the format changes and add a
-/// migration in [`Label::from_json`].
-pub const SCHEMA_VERSION: u32 = 1;
+/// Newest `.lfl` schema this version reads. Bump when the format changes
+/// and add a migration in [`Label::from_json`]. Format 2 = labels with a back
+/// side or batch labels (an older LabelForge would print those parts on top
+/// of the front); all other labels stay format 1.
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -38,6 +40,35 @@ pub struct Label {
     pub model: String,
     /// SMS-R1: name of the tape the label is printed on (preview colour).
     pub tape: String,
+    /// Print on both sides: objects of part `back` go on the other side.
+    pub two_sided: bool,
+    /// How the sheet is turned over: empty = like a book page (long edge),
+    /// `short` = like a notepad (short edge).
+    pub flip: String,
+    /// Batches in a print run, with a header and an end label.
+    pub batch: Batch,
+}
+
+/// A print run as one or more batches. A batch can start with a header label
+/// (the objects of part `header`) and end with an end label (part `tail`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Batch {
+    pub header: bool,
+    pub tail: bool,
+    /// When a new batch starts: empty = the whole run is one batch, `count`
+    /// = after every `count` labels, `change` = when the value called
+    /// `field` is not the same as on the label before.
+    pub split: String,
+    pub count: u32,
+    pub field: String,
+}
+
+impl Batch {
+    /// The label asks for something other than one plain run.
+    pub fn active(&self) -> bool {
+        self.header || self.tail || !self.split.is_empty()
+    }
 }
 
 /// A page of labels: `columns` x `rows` labels of the label's size, the first
@@ -130,7 +161,7 @@ impl Default for Layer {
 impl Default for Label {
     fn default() -> Self {
         Label {
-            schema: SCHEMA_VERSION,
+            schema: 1,
             name: "Untitled".into(),
             width_mm: 100.0,
             height_mm: 50.0,
@@ -144,6 +175,9 @@ impl Default for Label {
             rfid_epc: String::new(),
             model: String::new(),
             tape: String::new(),
+            two_sided: false,
+            flip: String::new(),
+            batch: Batch::default(),
         }
     }
 }
@@ -189,6 +223,10 @@ pub struct Object {
     pub anchor: Option<Anchor>,
     /// Objects with the same group name are selected and moved together.
     pub group: String,
+    /// Which part of the label the object is on: empty = the front, `back`,
+    /// `header` (batch header label) or `tail` (batch end label).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub part: String,
     pub kind: Kind,
 }
 
@@ -228,6 +266,7 @@ impl Default for Object {
             condition: String::new(),
             anchor: None,
             group: String::new(),
+            part: String::new(),
             kind: Kind::Text(Text::default()),
         }
     }

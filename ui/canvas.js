@@ -1,7 +1,7 @@
 // LabelForge canvas: drawing the label, the grid, and mouse work on objects.
 // Free software under the GNU AGPL v3 or later.
 
-import { $, MM_PX, call, state, status, obj, selected, isLocked, layerOf, round2, why, remember } from './core.js';
+import { $, MM_PX, call, state, status, obj, selected, isLocked, layerOf, round2, why, remember, onPart, here } from './core.js';
 import { commit, snapshot, refresh, refreshLight, select, selectMany, groupOf, renderVars, renderChecks, editText } from './app.js';
 import { currentRecord } from './data.js';
 
@@ -15,7 +15,7 @@ export async function renderCanvas() {
     if (state.label.variables.some((v) => v.source === 'global')) {
       try { state.counters = await call('peek_counters', { label: state.label }); } catch (e) { /* shown by render */ }
     }
-    const res = await call('render', { req: { label: state.label, inputs: {}, index: 0, outline: true, counters: state.counters, record: currentRecord() } });
+    const res = await call('render', { req: { label: state.label, inputs: {}, index: 0, outline: true, counters: state.counters, record: currentRecord(), part: state.part } });
     if (seq !== renderSeq) return; // a newer render is on its way
     state.boxes = Object.fromEntries(res.boxes.map((b) => [b.id, b]));
     const changedValues = JSON.stringify(res.values) !== JSON.stringify(state.values);
@@ -38,7 +38,7 @@ export async function renderCanvas() {
     renderChecks();
     const L = state.label;
     if (res.errors.length) status(res.errors.join('  |  '), true);
-    else status(`${L.name}  ·  ${L.width_mm} × ${L.height_mm} mm  ·  ${L.objects.length} object${L.objects.length === 1 ? '' : 's'}${res.warnings.length ? `  ·  ${res.warnings.length} to check` : ''}${state.dirty ? '  ·  unsaved' : ''}${state.verText ? '  ·  ' + state.verText : ''}${state.path ? '  ·  ' + state.path : ''}`);
+    else status(`${L.name}  ·  ${L.width_mm} × ${L.height_mm} mm  ·  ${here().length} object${here().length === 1 ? '' : 's'}${res.warnings.length ? `  ·  ${res.warnings.length} to check` : ''}${state.dirty ? '  ·  unsaved' : ''}${state.verText ? '  ·  ' + state.verText : ''}${state.path ? '  ·  ' + state.path : ''}`);
   } catch (e) {
     if (seq === renderSeq) status('Render failed: ' + why(e), true);
   }
@@ -88,7 +88,7 @@ export function renderOverlay() {
   const ov = $('#overlay');
   const z = scale();
   ov.innerHTML = '';
-  for (const o of state.label.objects) {
+  for (const o of here()) {
     if (layerOf(o)?.visible === false) continue;
     const d = document.createElement('div');
     const locked = isLocked(o);
@@ -141,7 +141,7 @@ function targets(moving) {
   const xs = [0, L.width_mm / 2, L.width_mm], ys = [0, L.height_mm / 2, L.height_mm];
   for (const o of L.objects) {
     const b = state.boxes[o.id];
-    if (moving.has(o.id) || (o.rotation || 0) % 180 || !b?.visible) continue;
+    if (moving.has(o.id) || (o.rotation || 0) % 180 || !b?.visible || !onPart(o)) continue;
     xs.push(b.x_mm, b.x_mm + o.w_mm / 2, b.x_mm + o.w_mm);
     ys.push(b.y_mm, b.y_mm + o.h_mm / 2, b.y_mm + o.h_mm);
   }
@@ -282,7 +282,7 @@ window.addEventListener('pointerup', () => {
     if (d.x1 === undefined || Math.abs(d.x1 - d.x0) + Math.abs(d.y1 - d.y0) < 4) { if (!d.add) select(null); return; }
     const z = scale();
     const [x0, x1] = [Math.min(d.x0, d.x1) / z, Math.max(d.x0, d.x1) / z], [y0, y1] = [Math.min(d.y0, d.y1) / z, Math.max(d.y0, d.y1) / z];
-    const inside = state.label.objects.filter((o) => {
+    const inside = here().filter((o) => {
       const b = state.boxes[o.id] || o;
       return layerOf(o)?.visible !== false && b.x_mm >= x0 && b.y_mm >= y0 && b.x_mm + o.w_mm <= x1 && b.y_mm + o.h_mm <= y1;
     }).map((o) => o.id);

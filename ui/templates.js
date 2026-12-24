@@ -64,6 +64,18 @@ export const TEMPLATES = [
     ask('part1', 'Part 1', '10098101'), ask('desc1', 'Description 1', 'Bush, stainless'), ask('qty1', 'Quantity 1', '50'),
     ask('part2', 'Part 2', ''), ask('desc2', 'Description 2', ''), ask('qty2', 'Quantity 2', ''),
     ask('part3', 'Part 3', ''), ask('desc3', 'Description 3', ''), ask('qty3', 'Quantity 3', '')]),
+  // A header label before every ten parts says what is in the batch.
+  label('Parts in batches, with header label', 60, 30, [
+    text(3, 2.5, 38, 7, '{part}', 14, { ...bold, shrink: true }), text(3, 10.5, 38, 5, 'S/N {sn}', 10, bold), text(3, 16.5, 38, 4.5, 'Order {order}', 9), text(3, 22, 38, 4.5, '{batch_pos} of {batch_labels} in bag {batch_no}', 8, { shrink: true }),
+    code(42, 6, 15, 15, 'datamatrix', '{part};{sn}', { show_text: false }),
+    { ...rect(1, 1, 58, 8, solid('#000000', { radius_mm: 1 })), part: 'header' }, { ...text(1, 1, 58, 8, 'BAG {batch_no} OF {batch_of}', 14, { ...bold, ...mid, color: '#ffffff' }), part: 'header' },
+    { ...text(3, 10.5, 54, 6, '{part}', 12, { ...bold, shrink: true }), part: 'header' }, { ...text(3, 17, 54, 4.5, 'Pieces: {batch_labels}, order {order}', 9, { shrink: true }), part: 'header' }, { ...text(3, 22, 54, 4.5, 'S/N {first.sn} to {last.sn}', 9, { shrink: true }), part: 'header' },
+  ], [ask('part', 'Part number', '10098101'), ask('order', 'Order', 'SO-1001'), serial('sn', '{SEQ:0000}')], { schema: 2, batch: { header: true, tail: false, split: 'count', count: 10, field: '' } }),
+  label('Hang tag, both sides', 50, 80, [
+    shape('ellipse', 22.5, 3, 5, 5, { stroke_mm: 0.3 }), text(3, 12, 44, 10, '{part}', 18, { ...bold, ...mid }), text(3, 23, 44, 6, '{name}', 11, { ...mid }), code(12.5, 33, 25, 25, 'qr', '{part}', { show_text: false }), text(3, 62, 44, 5, 'Lot {lot}', 10, { align: 'center' }), text(3, 69, 44, 5, '{date}', 9, { align: 'center' }),
+    { ...shape('ellipse', 22.5, 3, 5, 5, { stroke_mm: 0.3 }), part: 'back' }, { ...text(4, 12, 42, 6, 'Handling', 12, bold), part: 'back' },
+    { ...text(4, 20, 42, 30, 'Keep dry\nDo not stack\nReturn the tag with the parts', 9, { list: 'bullet', wrap: true }), part: 'back' }, { ...text(4, 62, 42, 12, 'Checked by: ___________', 9, { shrink: true }), part: 'back' },
+  ], [ask('part', 'Part number', '10098101'), ask('name', 'Description', 'Bush, stainless'), ask('lot', 'Lot', 'L-2401'), date('date')], { schema: 2, two_sided: true, flip: '' }),
   label('Shipping label', 101.6, 152.4, [
     text(5, 5, 60, 4, 'FROM', 8), text(5, 9, 91, 18, '{from}', 10, { wrap: true }), line(3, 30, 95.6, 0, 0.6), text(5, 33, 60, 4, 'TO', 8), text(5, 38, 91, 42, '{to}', 18, { ...bold, wrap: true, shrink: true }), line(3, 83, 95.6, 0, 0.6),
     text(5, 86, 45, 5, 'Order {order}', 11), text(5, 92, 45, 5, 'Parcel {n} of {total}', 11), text(50, 86, 47, 5, 'Weight {weight} kg', 11), line(3, 100, 95.6, 0, 0.6), code(8, 105, 85, 28, 'code128', '{order}-{n}'), symbol('This way up', 66, 136, 13), symbol('Fragile', 82, 136, 13),

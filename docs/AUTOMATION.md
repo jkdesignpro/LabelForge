@@ -28,6 +28,10 @@ newest approved version of the label, and refuses a label that has none; see
 [USERS.md](USERS.md). The print history shows what asked for each run
 (*Another program*, *Watched folder*, *Odoo*).
 
+A label's batches, header and end labels and its back print here as they do
+from the print window; see [BATCHES.md](BATCHES.md). The number of labels you
+ask for counts labels, not header and end labels.
+
 ## Print over HTTP
 
 Turn on *Share printers*. Send the access key with every request.

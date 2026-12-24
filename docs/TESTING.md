@@ -25,6 +25,12 @@ settings and keychain handling.
 0.5 adds: print jobs from Odoo (against a fake server), typed lists and word
 breaks.
 
+0.8 adds: batches by count and by value, header and end labels, part of a run
+with batches, both sides on a roll and on sheets, the cut after each batch,
+and the options given to CUPS for both sides. Asking a Windows driver for both
+sides is tried only with "Microsoft Print to PDF", which prints one side: it
+shows that the request does no harm, not that a printer turns the page.
+
 ### The Windows parts on Linux
 
 With `mingw-w64` and `wine` the Windows printing code runs without Windows
@@ -46,8 +52,9 @@ moving and resizing, copy and paste, layers, symbols, SMS-R1 labels, printer
 setup, printing a range to a pretend printer, history and reprint, data, the
 print station, Odoo jobs and rules, the label makers, undo, renaming,
 right-click, versions and approval, logging in with each role, tables and
-lists, a PDF made by the browser as a picture, exports and recovery after a
-crash. `LF_ONLY=makers` runs only the tests with that word in their name.
+lists, sides and batches, a PDF made by the browser as a picture, exports and
+recovery after a crash. `LF_ONLY=makers` runs only the tests with that word in
+their name, `LF_ONLY='printers: set|sides and'` those with either.
 
 ```sh
 cargo build -p labelforge-dev && node tools/ui-test.cjs

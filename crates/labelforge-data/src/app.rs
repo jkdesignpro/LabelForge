@@ -400,6 +400,8 @@ impl App {
             // Rendering
             "render" => out(api::render(get(a, "req")?)),
             "render_pages" => out(api::render_pages(&get(a, "req")?)?),
+            "run_plan" => out(api::run_plan(&get(a, "req")?)?),
+            "run_label" => out(api::run_label(&get(a, "req")?, get(a, "n")?)?),
             "png" => Ok(labelforge_core::render::base64(&api::png(get(a, "req")?)?).into()),
             "pdf" => Ok(labelforge_core::render::base64(&api::pdf(&get(a, "req")?)?).into()),
             "symbologies" => Ok(api::symbologies()),

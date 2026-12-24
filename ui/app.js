@@ -3,7 +3,7 @@
 
 import {
   $, $$, MM_PX, TAURI, ask, blankLabel, call, catalog, download, esc, exportText, isLocked, layerOf, newId, newIds, obj,
-  remember, round2, selected, state, status, why,
+  remember, round2, selected, state, status, why, here, onPart,
 } from './core.js';
 import { renderCanvas, renderOverlay } from './canvas.js';
 import { SHAPES } from './shapes.js';
@@ -13,6 +13,7 @@ import { loadPrinters, openHistory, openPrint, openPrinters } from './printing.j
 import { closeStation, openStation } from './station.js';
 import { can, onLogin, signIn } from './users.js';
 import { openVersions, setVersionHooks, versionsOpened, versionsSaved } from './versions.js';
+import { renderParts, usesParts } from './parts.js';
 
 const SYM_GROUPS = { linear: 'Linear', retail: 'Retail (EAN/UPC)', gs1: 'GS1', two_d: '2D', stacked: 'Stacked', hibc: 'HIBC (health)', postal: 'Postal', other: 'Other' };
 const symName = (key) => (catalog.symbologies.find((s) => s.key === key) || { name: key }).name;
@@ -67,8 +68,8 @@ function step(from, to) {
   state.label = JSON.parse(from.pop());
   state.dirty = true;
   autosaveSoon();
-  state.multi = new Set([...state.multi].filter((id) => obj(id)));
-  if (!obj(state.sel)) state.sel = [...state.multi][0] || null;
+  state.multi = new Set([...state.multi].filter((id) => obj(id) && onPart(obj(id))));
+  if (!state.multi.has(state.sel)) state.sel = [...state.multi][0] || null;
   rebuildProps();
   refresh();
 }
@@ -95,7 +96,7 @@ function renderObjList() {
   const ol = $('#objlist');
   ol.innerHTML = '';
   // Top-most object first.
-  [...state.label.objects].reverse().forEach((o) => {
+  here().reverse().forEach((o) => {
     const li = document.createElement('li');
     li.innerHTML = `<span>${esc(describe(o))}</span>${o.layer ? `<i>${esc(o.layer)}</i>` : ''}<button class="tiny${o.locked ? ' set' : ''}" data-lock title="${o.locked ? 'Unlock' : 'Lock'}">${o.locked ? 'locked' : 'lock'}</button>`;
     li.title = o.id;
@@ -384,7 +385,7 @@ export function renderProps() {
     h += field('Picture file', 'kind.path', k.path || '', 'text', 'placeholder="optional, e.g. P:\\photos\\{part}.png or .pdf"');
     h += '<p class="hint">A picture file path (it can use variables) is read for every label when printing. The embedded picture is then only a placeholder.</p>';
   }
-  const others = state.label.objects.filter((x) => x.id !== o.id);
+  const others = here().filter((x) => x.id !== o.id);
   h += `<details class="rules" ${o.condition || o.anchor?.to || o.no_print ? 'open' : ''}><summary>Printing and position rules</summary>`;
   h += field('Print if', 'condition', o.condition || '', 'text', 'placeholder="always (e.g. NOT EMPTY(lot))"');
   h += `<label>Anchor to <select data-k="anchor.to"><option value="">(none, fixed position)</option>${others.map((x) => `<option value="${esc(x.id)}" ${o.anchor?.to === x.id ? 'selected' : ''}>${esc(describe(x))}</option>`).join('')}</select></label>`;
@@ -665,6 +666,7 @@ function renderTitle() {
   TAURI?.window?.getCurrentWindow().setTitle(t).catch(() => {});
 }
 export function refresh() {
+  renderParts();
   fitZoom();
   renderTitle();
   renderOverlay();
@@ -721,6 +723,7 @@ export function addObject(prefix, props) {
     o.x_mm = round2(Math.max(0, Math.min(o.x_mm, L.width_mm - o.w_mm)));
     o.y_mm = round2(Math.max(0, Math.min(o.y_mm, L.height_mm - o.h_mm)));
   }
+  if (state.part) o.part = state.part;
   mutate((l) => l.objects.push(o));
   select(o.id);
 }
@@ -862,13 +865,15 @@ function pasteObjects(json, shift) {
   let g = 1;
   const groups = {};
   const nextGroup = () => { while (L.objects.some((o) => o.group === 'group' + g)) g++; return 'group' + g++; };
-  const taken = (x, y) => L.objects.some((o) => Math.abs(o.x_mm - x) < 0.01 && Math.abs(o.y_mm - y) < 0.01);
+  const taken = (x, y) => here().some((o) => Math.abs(o.x_mm - x) < 0.01 && Math.abs(o.y_mm - y) < 0.01);
   let d = shift;
   while (c.objects.some((o) => taken(o.x_mm + d, o.y_mm + d))) d += 2;
   for (const [i, o] of c.objects.entries()) {
     o.id = ids[i];
     o.x_mm = round2(o.x_mm + d); o.y_mm = round2(o.y_mm + d);
     o.locked = false;
+    // Pasted things land on the part that is open.
+    if (state.part) o.part = state.part; else delete o.part;
     if (o.group) o.group = groups[o.group] ||= nextGroup();
     if (o.anchor && map[o.anchor.to]) o.anchor.to = map[o.anchor.to];
     else if (o.anchor && !obj(o.anchor.to)) o.anchor = null;
@@ -928,6 +933,7 @@ function load(label, path, dirty = false) {
     ids.add(o.id);
   }
   state.path = path;
+  state.part = '';
   state.sel = null;
   state.multi = new Set();
   state.undo = []; state.redo = [];
@@ -962,7 +968,7 @@ async function openText(f) {
   if (!(await confirmDiscard())) return;
   try {
     const l = JSON.parse(await f.text());
-    if (!l.schema || l.schema > 1) throw new Error('Not a LabelForge file, or made by a newer version');
+    if (!l.schema || l.schema > 2) throw new Error('Not a LabelForge file, or made by a newer version');
     load(l, TAURI ? null : f.name);
   } catch (err) { status('Open failed: ' + why(err), true); }
 }
@@ -975,6 +981,8 @@ $('#openfile').addEventListener('change', (e) => {
 const onDisk = (p) => !!p && /^(\/|\\\\|[A-Za-z]:[\\/])/.test(p);
 let saveNote = '';
 async function saveFile(as) {
+  // Format 2 says that the label has more than a front, which an older LabelForge would print wrongly.
+  state.label.schema = usesParts(state.label) ? 2 : 1;
   if (!TAURI && (as || !onDisk(state.path))) {
     download(state.label.name + '.lfl', JSON.stringify(state.label, null, 2), 'application/json');
   } else {
@@ -1006,7 +1014,8 @@ setVersionHooks({
 });
 async function exportAs(fmt) {
   const L = state.label;
-  const one = { label: L, inputs: {}, index: 0, outline: false, record: currentRecord(), counters: state.counters };
+  // A picture is of the part that is open; a PDF has every side.
+  const one = { label: L, inputs: {}, index: 0, outline: false, record: currentRecord(), counters: state.counters, part: state.part };
   try {
     if (fmt === 'svg' || fmt === 'svgcut') {
       const res = await call('render', { req: { ...one, cut_lines: fmt === 'svgcut' } });
@@ -1048,7 +1057,7 @@ const actions = {
     });
     select(null);
   },
-  selectall: () => selectMany(state.label.objects.map((o) => o.id)),
+  selectall: () => selectMany(here().map((o) => o.id)),
   front: () => reorder(1), back: () => reorder(-1),
   print: () => openPrint(),
   station: openStation,
@@ -1114,7 +1123,7 @@ $('#overlay').addEventListener('contextmenu', (e) => {
     ['To front', any, actions.front], ['To back', any, actions.back],
     [any && sel.every((x) => x.locked) ? 'Unlock' : 'Lock', any, () => { const on = !sel.every((x) => x.locked); mutate(() => { for (const x of sel) x.locked = on; }); rebuildProps(); }],
     [grouped ? 'Ungroup' : 'Group', sel.length > 1, grouped ? ungroupSelection : groupSelection], null,
-    ['Select all', state.label.objects.length > 0, actions.selectall],
+    ['Select all', here().length > 0, actions.selectall],
   ];
   menu.innerHTML = items.map((it, i) => (it ? `<button type="button" data-i="${i}" ${it[1] ? '' : 'disabled'}>${it[0]}</button>` : '<hr>')).join('');
   menu.hidden = false;

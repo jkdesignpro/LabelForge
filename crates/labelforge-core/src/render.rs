@@ -18,6 +18,9 @@ pub struct RenderOptions {
     pub cut_lines: bool,
     /// Time used by conditions; `None` = now.
     pub now: Option<chrono::NaiveDateTime>,
+    /// The part of the label to draw: empty = the front, `back`, `header`
+    /// or `tail` (see [`Object::part`]).
+    pub part: String,
 }
 
 /// Replace `{name}` with variable values. `{{`/`}}` give literal braces.
@@ -192,6 +195,9 @@ pub fn render_full(label: &Label, values: &HashMap<String, String>, opt: &Render
         );
     }
     for (orig, b) in label.objects.iter().zip(&mut boxes) {
+        if orig.part != opt.part {
+            continue;
+        }
         // Hidden objects are left out of prints; the designer shows them faintly.
         if !b.visible && !opt.outline {
             continue;

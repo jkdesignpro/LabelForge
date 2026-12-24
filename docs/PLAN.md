@@ -63,7 +63,8 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Tables, bullet and numbered lists, PDF pages as pictures (0.7).
 - ✅ Label versions with what changed, and approval before production prints (0.7).
 - 💭 Table rows filled from the records of a data source.
-- 💭 Printer-resident fonts, double-sided labels.
+- ✅ Double-sided labels: a back with its own design (0.8).
+- 💭 Printer-resident fonts.
 
 ### Symbol libraries
 - ✅ 81 own symbols, including geometric tolerances, surface finish, projection, protective equipment and handling (0.3).
@@ -100,7 +101,8 @@ Status: ✅ done, 🔜 planned, 💭 later.
 - ✅ Print station for operators, shared printers, printing over HTTP and from a watched folder (0.4).
 - ✅ Users with passwords and roles; the print history says who printed which version (0.7).
 - 🔜 Print queue view.
-- 💭 Store artwork in the printer, header/trailer labels, custom forms.
+- ✅ Batches with header and end labels, cut after each batch (0.8).
+- 💭 Store artwork in the printer, custom forms.
 
 ## Releases
 
@@ -113,8 +115,9 @@ Status: ✅ done, 🔜 planned, 💭 later.
 | 0.5 ✅ | Odoo print button, automatic printing and write-back; label makers for pipes, chemicals, signs, lockout and wires. |
 | 0.6 ✅ | Printing by itself from any Odoo without the app; right-click menu, changing several objects at once, font list, undo by the word; fixes from a bug hunt. |
 | 0.7 ✅ | Users and passwords, label versions and approval; tables, bullet lists and PDF pictures. |
-| 0.8 | Batch header and end labels, double-sided; fixes from the first Godex and SMS-R1 prints. |
-| Later | Print queue, backup printer, email alerts; scales and own forms; printing from a phone or browser; SATO and Honeywell languages. |
+| 0.8 ✅ | Batches with header and end labels, labels with two sides. |
+| 0.9 | Print queue, backup printer, email alerts; fixes from the first Godex and SMS-R1 prints. |
+| Later | Scales and own forms; printing from a phone or browser; SATO and Honeywell languages. |
 | 1.0 | NiceLabel 10 feature parity review, documentation, signed installers. |
 
 Every change goes in [CHANGELOG.md](../CHANGELOG.md) and ships with a version number.

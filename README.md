@@ -13,10 +13,10 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.7
+## What works in 0.8
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
-  sheet stock (several labels per page, skip used positions); 18 templates to
+  sheet stock (several labels per page, skip used positions); 20 templates to
   start from, plus your own.
 - **Label makers** for pipe markers (ASME A13.1, DIN 2403, BS 1710), chemical
   labels (GHS/CLP, 24 languages), safety signs, lockout tags, wire and cable
@@ -51,6 +51,10 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   over the network or USB with status check, to any other installed printer
   with one click, or through the system print dialog. Print part of a run,
   and reprint any earlier run with the same numbers from the print history.
+- **Batches and both sides**: a header label before and an end label after
+  each batch, batches by number of labels or by a changing value, "3 of 10"
+  on every label, and a back with its own design; see
+  [docs/BATCHES.md](docs/BATCHES.md).
 - **Rebo SMS-R1** print and cut: ribbon and tape colours, cut lines and
   checks; see [docs/SMS-R1.md](docs/SMS-R1.md).
 - **Odoo**: a *Print label* button in Odoo 20 on products, lots, transfers,
@@ -70,8 +74,8 @@ Licence: [GNU AGPL v3 or later](LICENSE).
 - **Export**: PNG, PDF (whole run) and SVG. Label files are `.lfl` (JSON).
 
 **NOT PROVEN** on real hardware or servers yet: the Rebo SMS-R1, EZPL, TSPL,
-cutter/peel modes, RFID, Godex printers through ZPL emulation, SQL Server and
-Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
+cutter/peel modes, RFID, Godex printers through ZPL emulation, printing both
+sides through a printer driver, SQL Server and Access. Odoo is tested with a real Odoo 20 test database, not yet in daily use. See the [roadmap](docs/PLAN.md#releases).
 
 ## Install
 

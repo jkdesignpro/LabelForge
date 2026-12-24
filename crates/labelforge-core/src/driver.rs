@@ -16,6 +16,18 @@ pub struct Job<'a> {
     pub height_mm: f64,
     /// Windows: write what the driver would send to the printer to this file.
     pub to_file: &'a str,
+    /// Print on both sides. `Off` leaves the choice to the driver's own
+    /// settings, as before.
+    pub duplex: Duplex,
+}
+
+/// Printing on both sides: the edge of the paper that the page turns about.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Duplex {
+    #[default]
+    Off,
+    LongEdge,
+    ShortEdge,
 }
 
 /// Paper names that drivers know, so sheets do not count as custom sizes.
@@ -31,8 +43,10 @@ fn paper(w: f64, h: f64) -> Option<(&'static str, i16)> {
 }
 
 /// Collapse a job of identical pages to one page and a number of copies.
-fn copies<'a>(pages: &'a [String]) -> (&'a [String], usize) {
-    if pages.len() > 1 && pages.iter().all(|p| *p == pages[0]) { (&pages[..1], pages.len()) } else { (pages, 1) }
+fn copies<'a>(job: &Job<'a>) -> (&'a [String], usize) {
+    let pages = job.pages;
+    // Copies of one page would all be fronts.
+    if job.duplex == Duplex::Off && pages.len() > 1 && pages.iter().all(|p| *p == pages[0]) { (&pages[..1], pages.len()) } else { (pages, 1) }
 }
 
 #[cfg(not(windows))]
@@ -42,7 +56,7 @@ pub fn print(p: &Printer, job: &Job) -> Result<(), String> {
     if p.model == "sms-r1" {
         return Err("Rebo's SMS-R1 driver is for Windows only. Print from LabelForge on the Windows computer that has the driver.".into());
     }
-    let (pages, n) = copies(job.pages);
+    let (pages, n) = copies(job);
     let pdf = crate::raster::pdf(pages)?;
     let mut child = Command::new("lp")
         .args(lp_args(p, job, n))
@@ -62,7 +76,13 @@ fn lp_args(p: &Printer, job: &Job, copies: usize) -> Vec<String> {
         Some((name, _)) => name.to_string(),
         None => format!("Custom.{}x{}mm", crate::render::num(job.width_mm), crate::render::num(job.height_mm)),
     };
-    ["-d", &p.queue, "-t", job.title, "-n", &copies.to_string(), "-o", &format!("media={media}"), "-o", "print-scaling=none"].map(String::from).to_vec()
+    let mut args = ["-d", &p.queue, "-t", job.title, "-n", &copies.to_string(), "-o", &format!("media={media}"), "-o", "print-scaling=none"].map(String::from).to_vec();
+    match job.duplex {
+        Duplex::Off => {}
+        Duplex::LongEdge => args.extend(["-o", "sides=two-sided-long-edge"].map(String::from)),
+        Duplex::ShortEdge => args.extend(["-o", "sides=two-sided-short-edge"].map(String::from)),
+    }
+    args
 }
 
 /// Show the driver's own settings window and return the choices, to be kept
@@ -237,8 +257,10 @@ mod win {
             unsafe { DocumentPropertiesW(null_mut(), self.handle, self.name.as_ptr(), out, inp, mode) }
         }
 
-        /// Ask for a page size (and copies, if the driver can repeat pages).
-        fn page(&mut self, w_mm: f64, h_mm: f64, copies: usize) -> bool {
+        /// Ask for a page size (and copies, if the driver can repeat pages),
+        /// and for both sides when the label has a back.
+        fn page(&mut self, w_mm: f64, h_mm: f64, copies: usize, duplex: Duplex) -> bool {
+            const DUPLEX: u32 = 0x1000;
             const ORIENTATION: u32 = 1;
             const PAPERSIZE: u32 = 2;
             const PAPERLENGTH: u32 = 4;
@@ -258,6 +280,12 @@ mod win {
             let max = unsafe { DeviceCapabilitiesW(self.name.as_ptr(), null(), DC_COPIES, null_mut(), null()) };
             let repeat = copies > 1 && max as i64 >= copies as i64;
             self.set(86, if repeat { copies as i16 } else { 1 }, COPIES);
+            match duplex {
+                Duplex::Off => {}
+                // DMDUP_VERTICAL and DMDUP_HORIZONTAL.
+                Duplex::LongEdge => self.set(94, 2, DUPLEX),
+                Duplex::ShortEdge => self.set(94, 3, DUPLEX),
+            }
             self.document_properties(DM_IN_BUFFER | DM_OUT_BUFFER, true);
             repeat
         }
@@ -285,8 +313,8 @@ mod win {
     pub fn print(p: &Printer, job: &Job) -> Result<(), String> {
         let sms = p.model == "sms-r1";
         let mut o = Open::new(p)?;
-        let (pages, n) = copies(job.pages);
-        let repeat = o.page(job.width_mm, job.height_mm, n);
+        let (pages, n) = copies(job);
+        let repeat = o.page(job.width_mm, job.height_mm, n, job.duplex);
         let pages = if repeat { pages } else { job.pages };
         unsafe {
             let dc = CreateDCW(wide("WINSPOOL").as_ptr(), o.name.as_ptr(), null(), o.devmode.as_ptr() as *const c_void);
@@ -537,22 +565,25 @@ mod win {
                 eprintln!("skipped: '{queue}' is not installed");
                 return;
             }
-            let out = std::env::temp_dir().join(format!("lf-driver-{}.pdf", std::process::id()));
-            let _ = std::fs::remove_file(&out);
             let p = Printer { language: "driver".into(), connection: "queue".into(), queue: queue.into(), ..Default::default() };
             let pages = [crate::vector::tests::busy_svg(), crate::vector::tests::busy_svg().replace("Part", "Item")];
-            print(&p, &Job { title: "LabelForge test", pages: &pages, width_mm: 100.0, height_mm: 50.0, to_file: &out.display().to_string() }).unwrap();
-            // The spooler writes the file after the job is accepted.
-            let start = std::time::Instant::now();
-            loop {
-                let b = std::fs::read(&out).unwrap_or_default();
-                if b.starts_with(b"%PDF") && b.windows(5).any(|w| w == b"%%EOF") {
-                    break;
+            // The second time both sides are asked for, which this driver cannot do: it must still print.
+            for (n, duplex) in [Duplex::Off, Duplex::LongEdge].into_iter().enumerate() {
+                let out = std::env::temp_dir().join(format!("lf-driver-{}-{n}.pdf", std::process::id()));
+                let _ = std::fs::remove_file(&out);
+                print(&p, &Job { title: "LabelForge test", pages: &pages, width_mm: 100.0, height_mm: 50.0, to_file: &out.display().to_string(), duplex }).unwrap();
+                // The spooler writes the file after the job is accepted.
+                let start = std::time::Instant::now();
+                loop {
+                    let b = std::fs::read(&out).unwrap_or_default();
+                    if b.starts_with(b"%PDF") && b.windows(5).any(|w| w == b"%%EOF") {
+                        break;
+                    }
+                    assert!(start.elapsed().as_secs() < 60, "no PDF after 60 s ({} bytes)", b.len());
+                    std::thread::sleep(std::time::Duration::from_millis(250));
                 }
-                assert!(start.elapsed().as_secs() < 60, "no PDF after 60 s ({} bytes)", b.len());
-                std::thread::sleep(std::time::Duration::from_millis(250));
+                let _ = std::fs::remove_file(&out);
             }
-            let _ = std::fs::remove_file(&out);
         }
 
         #[test]
@@ -571,8 +602,13 @@ mod tests {
     #[test]
     fn identical_pages_are_copies() {
         let p = |s: &str| s.to_string();
-        assert_eq!(copies(&[p("a"), p("a"), p("a")]).1, 3);
-        assert_eq!(copies(&[p("a"), p("b")]).0.len(), 2);
+        let job = |pages, duplex| Job { title: "T", pages, width_mm: 100.0, height_mm: 50.0, to_file: "", duplex };
+        let same = [p("a"), p("a"), p("a"), p("a")];
+        assert_eq!(copies(&job(&same, Duplex::Off)).1, 4);
+        let two = [p("a"), p("b")];
+        assert_eq!(copies(&job(&two, Duplex::Off)).0.len(), 2);
+        // On both sides every page is sent, or the copies would all be fronts.
+        assert_eq!(copies(&job(&same, Duplex::LongEdge)), (&same[..], 1));
         assert_eq!(paper(210.0, 297.0).unwrap().0, "A4");
         assert!(paper(100.0, 50.0).is_none());
     }
@@ -581,8 +617,10 @@ mod tests {
     #[test]
     fn cups_options() {
         let p = Printer { queue: "Office".into(), language: "driver".into(), ..Default::default() };
-        let job = |w, h| Job { title: "T", pages: &[], width_mm: w, height_mm: h, to_file: "" };
+        let job = |w, h| Job { title: "T", pages: &[], width_mm: w, height_mm: h, to_file: "", duplex: Duplex::Off };
         assert!(lp_args(&p, &job(100.5, 50.0), 3).join(" ").contains("-n 3 -o media=Custom.100.5x50mm"));
+        assert!(!lp_args(&p, &job(100.0, 50.0), 1).join(" ").contains("sides"));
+        assert!(lp_args(&p, &Job { duplex: Duplex::ShortEdge, ..job(100.0, 50.0) }, 1).join(" ").ends_with("-o sides=two-sided-short-edge"));
         assert!(lp_args(&p, &job(210.0, 297.0), 1).contains(&"media=A4".to_string()));
         let rebo = Printer { model: "sms-r1".into(), ..p };
         assert!(print(&rebo, &job(100.0, 50.0)).unwrap_err().contains("Windows"));

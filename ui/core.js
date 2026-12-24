@@ -71,6 +71,7 @@ export const blankLabel = () => ({
 export const state = {
   label: blankLabel(),
   path: null,
+  part: '', // the part of the label being designed: '' front, 'back', 'header' or 'tail'
   sel: null, // primary selected object id (its properties are shown)
   multi: new Set(), // every selected object id (includes sel)
   dirty: false,
@@ -91,6 +92,9 @@ export const state = {
 export const catalog = { symbologies: [], ribbons: [], tapes: [] };
 
 export const obj = (id) => state.label.objects.find((o) => o.id === id);
+/** On the part of the label that is being designed. */
+export const onPart = (o) => (o.part || '') === state.part;
+export const here = () => state.label.objects.filter(onPart);
 export const selected = () => state.label.objects.filter((o) => state.multi.has(o.id));
 export const layerOf = (o) => (o.layer ? (state.label.layers || []).find((l) => l.name === o.layer) : null);
 /** Locked itself or by its layer: cannot be moved or deleted. */

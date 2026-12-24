@@ -37,9 +37,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // A command that is refused on purpose shows in the console too.
   const refused = () => { for (let i = problems.length; i--;) if (/status of 400/.test(problems[i])) problems.splice(i, 1); };
   // Only the tests with this in their name: LF_ONLY=makers node tools/ui-test.cjs
-  const only = process.env.LF_ONLY;
+  // (several with | between them: LF_ONLY='printers: set|sides and').
+  const only = process.env.LF_ONLY?.split('|');
   const test = async (name, fn) => {
-    if (only && !name.includes(only)) return;
+    if (only && !only.some((o) => name.includes(o))) return;
     try {
       await fn();
       assert.deepStrictEqual(problems, []);
@@ -847,6 +848,104 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await shot('table');
   });
 
+  await test('sides and batches: the back, header and end labels have their own design', async () => {
+    await blank();
+    await p.click('[data-add=text]');
+    await p.fill('[data-k="kind.text"]', 'Label {batch_pos} of {batch_labels}');
+    await settle();
+    assert(await p.isHidden('#parts'));
+    const svg = () => p.innerHTML('#svghost');
+    assert((await svg()).includes('Label 1 of 1'));
+    await p.click('#partspick');
+    await p.check('#sbtwo');
+    await p.check('#sbhead');
+    await p.selectOption('#sbsplit', 'count');
+    await p.fill('#sbcount', '2');
+    await p.press('#sbcount', 'Tab');
+    await settle();
+    await shot('batches');
+    await p.click('#partsdlg button[value=cancel]');
+    assert.deepStrictEqual(await p.$$eval('#parts button', (l) => l.map((b) => b.textContent)), ['Front', 'Back', 'Header label']);
+    assert.equal(await p.inputValue('#partsname'), 'Both sides, batches of 2, header');
+    // The header label is empty until something is put on it.
+    await p.click('#parts [data-part=header]');
+    await settle();
+    assert.equal(await p.locator('#objlist li').count(), 0);
+    assert(!(await svg()).includes('Label 1'));
+    await p.click('[data-add=text]');
+    await p.fill('[data-k="kind.text"]', 'Box {batch_no} of {batch_of}, {batch_labels} labels');
+    await settle();
+    assert((await svg()).includes('Box 1 of 1, 1 labels'));
+    await p.click('#parts [data-part=back]');
+    await p.click('[data-add=rect]');
+    await p.click('[data-add=text]');
+    await p.fill('[data-k="kind.text"]', 'Back');
+    await settle();
+    assert.deepStrictEqual(await st('s.label.objects.map((o) => o.part || "")'), ['', 'header', 'back', 'back']);
+    // Select all, copy and paste stay on the part that is open.
+    await p.click('#stage', { position: { x: 5, y: 5 } });
+    await p.keyboard.press('Control+a');
+    assert.equal(await st('s.multi.size'), 2);
+    await p.keyboard.press('Control+c');
+    await p.click('#parts [data-part=""]');
+    await settle();
+    assert.equal(await st('s.multi.size'), 0);
+    assert.equal(await p.locator('.hit').count(), 1);
+    await p.keyboard.press('Control+v');
+    await settle();
+    assert.deepStrictEqual(await st('s.label.objects.slice(4).map((o) => o.part || "")'), ['', '']);
+    await p.keyboard.press('Control+z');
+    assert.equal(await st('s.label.objects.length'), 4);
+    assert.deepStrictEqual(await st('s.warnings'), []);
+    await shot('sides');
+
+    // Five labels are three batches. This printer prints one side at a time.
+    printed = '';
+    await p.click('[data-act=print]');
+    await p.selectOption('#pprinter', 'Shop Godex');
+    await p.fill('#pqty', '5');
+    await settle();
+    assert.match(await p.textContent('#pbatch'), /^3 batches, each with a header label: 3 labels more\. This printer prints one side: the back of each label comes out as the next label\.$/);
+    assert((await p.innerHTML('#pfirst')).includes('Label 1 of 2') && (await p.innerHTML('#plast')).includes('Label 1 of 1'));
+    await shot('print-batches');
+    await p.click('#pgo');
+    await p.waitForSelector('#status:has-text("Printed 5 labels")', { timeout: 8000 });
+    await wait(300);
+    assert.equal(printed.match(/\^L[\r\n]/g).length, 3 + 5 + 5);
+    // The print dialog gets a front and a back for every page.
+    await p.evaluate(() => { window.print = () => { window.printedPages = document.querySelectorAll('#printroot .page').length; }; });
+    await p.click('[data-act=print]');
+    await p.selectOption('#pprinter', '');
+    await p.fill('#pqty', '2');
+    await settle();
+    assert.match(await p.textContent('#pbatch'), /^1 batch, each with a header label: 1 label more\. Both sides: choose two-sided printing in the print dialog\.$/);
+    await p.click('#pgo');
+    await p.waitForSelector('#status:has-text("Sent 2 labels")');
+    assert.equal(await p.evaluate(() => window.printedPages), 6);
+    assert.equal((await api('print_history'))[0].count, 2);
+
+    // A label with more than a front is saved as format 2; without, the parts go away.
+    const [file] = await Promise.all([p.waitForEvent('download'), p.click('[data-act=save]')]);
+    assert.equal(JSON.parse(fs.readFileSync(await file.path(), 'utf8')).schema, 2);
+    await p.click('#parts [data-part=back]');
+    await p.click('#partspick');
+    await p.uncheck('#sbtwo');
+    await p.uncheck('#sbhead');
+    await settle();
+    await p.click('#partsdlg button[value=cancel]');
+    assert(await p.isHidden('#parts'));
+    assert.equal(await st('s.part'), '');
+    assert.equal(await p.locator('.hit').count(), 1);
+    // The two templates with more than a front have nothing to fix on any part.
+    for (const [name, part, has] of [['Parts in batches', 'header', 'BAG 1 OF 1'], ['Hang tag', 'back', 'Handling']]) {
+      await template(name);
+      await p.click(`#parts [data-part=${part}]`);
+      await settle();
+      assert((await svg()).includes(has), name);
+      assert.deepStrictEqual(await st('[...s.errors, ...s.warnings]'), [], name);
+    }
+  });
+
   await test('a page of a PDF becomes a picture', async () => {
     // A PDF as other programs make them: two pages with text in a font, a drawing and a photo.
     const maker = await context.newPage();
@@ -857,6 +956,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const file = path.join(tmp, 'drawing.pdf');
     await maker.pdf({ path: file, width: '80mm', height: '40mm', printBackground: true });
     await maker.close();
+    // A blank label keeps the size of the label before it; this one has room for the page.
+    await template('Box contents');
     await blank();
     await p.setInputFiles('#imagefile', file);
     await p.waitForSelector('#pdfdlg[open] #pdfview img');
@@ -881,6 +982,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await test('exports: PNG, PDF, SVG and saving', async () => {
+    await template('Asset tag');
     for (const [f, head] of [['png', '\x89PNG'], ['pdf', '%PDF'], ['svg', '<svg'], ['svgcut', '<svg']]) {
       const [d] = await Promise.all([p.waitForEvent('download'), p.selectOption('#exportfmt', f)]);
       assert(fs.readFileSync(await d.path()).toString('latin1').startsWith(head), f);

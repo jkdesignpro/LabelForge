@@ -2,6 +2,38 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.8.0] - 2026-12-24
+
+Batches with header and end labels, and both sides of a label.
+
+### Added
+- **Header and end labels**: a label can have a header label, printed before
+  each batch, and an end label, printed after it, each with its own design.
+  They can show the batch: `{batch_no}`, `{batch_of}`, `{batch_labels}`, and
+  values of its first and last label such as `{first.sn}` and `{last.sn}`.
+  They use no serial numbers. See docs/BATCHES.md.
+- **Batches**: a print run is cut into batches after a number of labels, or
+  each time a value changes. Every label can show its place with
+  `{batch_pos}` and `{batch_labels}`, for "3 of 10".
+- **Both sides**: a label can have a back with its own design. A printer that
+  works through its driver is asked to print both sides, the print dialog and
+  PDF export get a front and a back page for every label, and a label printer
+  that prints one side prints the back as the next label. On sheets each back
+  is placed behind its own front. NOT PROVEN on a real two-sided printer.
+- Buttons above the label switch between front, back, header label and end
+  label. Adding, pasting and *Select all* work on the part that is open.
+- A printer set to cut after the job cuts after each batch. NOT PROVEN on a
+  real cutter.
+- The print window says how many batches a run has, how many header and end
+  labels come with it, and how this printer prints the back.
+- Templates *Parts in batches, with header label* and *Hang tag, both sides*.
+- Exporting a picture (PNG, SVG) takes the part that is open.
+
+### Changed
+- Labels with more than a front are saved as file format 2, so that an older
+  LabelForge refuses them instead of printing every part on the front. Other
+  labels stay format 1.
+
 ## [0.7.0] - 2026-12-24
 
 Who may do what, what a label was before, and tables.

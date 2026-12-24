@@ -43,7 +43,7 @@ export const printedVersion = () => (state.dirty || !state.ver.open ? '' : Strin
 // ---------- what changed between two versions ----------
 const name = (o) => {
   const k = o.kind, t = (k.text ?? k.data ?? k.path ?? '').toString().replace(/\s+/g, ' ').slice(0, 28);
-  return `${{ text: 'Text', barcode: 'Barcode', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', image: 'Picture', path: 'Shape', table: 'Table' }[k.type] || k.type}${t ? ` "${t}"` : ''}`;
+  return `${{ text: 'Text', barcode: 'Barcode', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', image: 'Picture', path: 'Shape', table: 'Table' }[k.type] || k.type}${t ? ` "${t}"` : ''}${{ back: ' on the back', header: ' on the header label', tail: ' on the end label' }[o.part] || ''}`;
 };
 export function changes(from, to) {
   const out = [];
