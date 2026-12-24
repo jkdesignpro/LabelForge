@@ -1,13 +1,16 @@
 //! Direct printing: turn rendered labels into printer language jobs (ZPL,
-//! TSPL) from a 1-bit bitmap at the printer's resolution, and send them over
-//! the network (raw TCP, port 9100) or to a raw OS print queue.
+//! TSPL, EZPL) from a 1-bit bitmap at the printer's resolution, and send them
+//! over the network (raw TCP, port 9100) or to a raw OS print queue.
 //!
 //! Every label is sent as one bitmap, so all printers show exactly what the
 //! designer shows, with the same fonts and barcodes.
 //!
-//! NOT PROVEN on real printers yet: the TSPL job, the cutter / peeler / tear
-//! modes, RFID writing and printing to Godex printers through their ZPL
-//! emulation. The ZPL bitmap encoding is checked by decoding it again in the
+//! Printers with their own driver (colour printers, the Rebo SMS-R1, office
+//! printers) use the language `driver`; see [`crate::driver`].
+//!
+//! NOT PROVEN on real printers yet: the TSPL and EZPL jobs, the cutter /
+//! peeler / tear modes, RFID writing and printing to Godex printers through
+//! their ZPL emulation. The ZPL bitmap encoding is checked by decoding it again in the
 //! tests below.
 
 use crate::raster::Mono;
@@ -20,18 +23,23 @@ use std::time::Duration;
 #[serde(default)]
 pub struct Printer {
     pub name: String,
-    /// `zpl` (Zebra, and other makes with ZPL emulation) or `tspl` (TSC and
-    /// many low-cost printers).
+    /// `zpl` (Zebra, and other makes with ZPL emulation), `tspl` (TSC and
+    /// many low-cost printers), `ezpl` (Godex) or `driver` (through the
+    /// printer's own driver on this computer, any printer).
     pub language: String,
-    /// `tcp` (network, raw port 9100) or `queue` (a print queue on this
-    /// computer, sent raw: USB printers).
+    /// Known model with extra checks: `sms-r1` or empty.
+    pub model: String,
+    /// `tcp` (network, raw port 9100), `queue` (a print queue on this
+    /// computer; sent raw unless the language is `driver`) or `remote` (a
+    /// printer shared by LabelForge on another computer: `host`, `port`, and
+    /// its name there in `queue`).
     pub connection: String,
     pub host: String,
     pub port: u16,
     pub queue: String,
     /// Print head resolution (dots per inch): 203, 300 or 600.
     pub dpi: u32,
-    /// ZPL 0-30, TSPL 0-15. Negative = leave the printer's setting.
+    /// ZPL 0-30, TSPL 0-15, EZPL 0-19. Negative = leave the printer's setting.
     pub darkness: i32,
     /// Inches per second. 0 = leave the printer's setting.
     pub speed: u32,
@@ -40,7 +48,7 @@ pub struct Printer {
     pub offset_y_mm: f64,
     /// `gap` (die-cut labels), `mark` (black mark) or `continuous`.
     pub media: String,
-    /// Gap between labels for TSPL, mm.
+    /// Gap between labels (or black mark height) for TSPL and EZPL, mm.
     pub gap_mm: f64,
     /// `tear`, `peel`, `cut` (after every label) or `cut_end` (after the job).
     pub mode: String,
@@ -48,6 +56,18 @@ pub struct Printer {
     pub threshold: u8,
     /// Rotate the bitmap 180 degrees (labels coming out upside down).
     pub upside_down: bool,
+    /// Turn every label 90 degrees clockwise (wide labels on narrow stock).
+    pub quarter_turn: bool,
+    /// `transfer` (with ribbon), `direct` (heat-sensitive labels) or empty =
+    /// leave the printer's setting.
+    pub ribbon: String,
+    /// Choices made in the driver's own settings window (Windows, language
+    /// `driver`), as hex; empty = the driver's defaults.
+    pub driver_settings: String,
+    /// Access key of the other LabelForge (connection `remote`). The app
+    /// keeps it in the system keychain, not in its settings file.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }
 
 impl Default for Printer {
@@ -55,6 +75,7 @@ impl Default for Printer {
         Printer {
             name: String::new(),
             language: "zpl".into(),
+            model: String::new(),
             connection: "tcp".into(),
             host: String::new(),
             port: 9100,
@@ -69,15 +90,54 @@ impl Default for Printer {
             mode: "tear".into(),
             threshold: 160,
             upside_down: false,
+            quarter_turn: false,
+            ribbon: String::new(),
+            driver_settings: String::new(),
+            key: String::new(),
         }
     }
 }
 
 /// One label to print: its bitmap and, for RFID labels, the EPC to write
 /// (hex digits).
+#[derive(Clone, PartialEq)]
 pub struct JobLabel {
     pub bitmap: Mono,
     pub rfid_epc: Option<String>,
+}
+
+/// Runs of identical labels as (label, copies), so the printer repeats them
+/// itself. RFID labels and jobs that cut are sent one by one.
+fn runs<'a>(labels: &'a [JobLabel], p: &Printer) -> Vec<(&'a JobLabel, u32)> {
+    let mut out: Vec<(&JobLabel, u32)> = Vec::new();
+    let merge = !p.mode.starts_with("cut");
+    for l in labels {
+        match out.last_mut() {
+            Some((prev, n)) if merge && l.rfid_epc.is_none() && *n < 9999 && *prev == l => *n += 1,
+            _ => out.push((l, 1)),
+        }
+    }
+    out
+}
+
+/// Apply the printer's upside-down and shift settings to a bitmap. Shifting
+/// the dots (rather than the print origin) also works to the left and up.
+fn adjust(m: &Mono, p: &Printer) -> Mono {
+    let m = if p.upside_down { rotate180(m) } else { m.clone() };
+    let (dx, dy) = (dots(p.offset_x_mm, p.dpi), dots(p.offset_y_mm, p.dpi));
+    if dx == 0 && dy == 0 {
+        return m;
+    }
+    let mut out = Mono { data: vec![0; m.data.len()], ..m };
+    for y in 0..m.height as i64 {
+        for x in 0..m.width as i64 {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx >= 0 && ny >= 0 && nx < m.width as i64 && ny < m.height as i64 && m.get(x as u32, y as u32) {
+                out.data[(ny * m.bytes_per_row as i64 + nx / 8) as usize] |= 0x80 >> (nx % 8);
+            }
+        }
+    }
+    out
 }
 
 fn rotate180(m: &Mono) -> Mono {
@@ -169,20 +229,25 @@ pub fn zpl_job(labels: &[JobLabel], p: &Printer, label_w_mm: f64, label_h_mm: f6
         "continuous" => "N",
         _ => "Y",
     };
-    for (i, l) in labels.iter().enumerate() {
-        let bm = if p.upside_down { rotate180(&l.bitmap) } else { Mono { width: l.bitmap.width, height: l.bitmap.height, bytes_per_row: l.bitmap.bytes_per_row, data: l.bitmap.data.clone() } };
-        let last = i + 1 == labels.len();
+    let runs = runs(labels, p);
+    for (i, (l, copies)) in runs.iter().enumerate() {
+        let bm = adjust(&l.bitmap, p);
+        let last = i + 1 == runs.len();
         let mode = if p.mode == "cut_end" { if last { "C" } else { "T" } } else { mode };
         s.push_str("^XA\n");
         s.push_str(&format!("^PW{}\n^LL{}\n^LH0,0\n^MN{media}\n^MM{mode}\n", dots(label_w_mm, p.dpi), dots(label_h_mm, p.dpi)));
         if p.speed > 0 {
             s.push_str(&format!("^PR{}\n", p.speed));
         }
+        match p.ribbon.as_str() {
+            "transfer" => s.push_str("^MTT\n"),
+            "direct" => s.push_str("^MTD\n"),
+            _ => {}
+        }
         if let Some(epc) = &l.rfid_epc {
             s.push_str(&format!("^RFW,H^FD{epc}^FS\n"));
         }
-        s.push_str(&format!("^FO{},{}{}^FS\n", dots(p.offset_x_mm, p.dpi).max(0), dots(p.offset_y_mm, p.dpi).max(0), zpl_graphic(&bm)));
-        s.push_str("^PQ1\n^XZ\n");
+        s.push_str(&format!("^FO0,0{}^FS\n^PQ{copies}\n^XZ\n", zpl_graphic(&bm)));
     }
     s.into_bytes()
 }
@@ -206,18 +271,89 @@ pub fn tspl_job(labels: &[JobLabel], p: &Printer, label_w_mm: f64, label_h_mm: f
     if p.darkness >= 0 {
         line(&mut out, format!("DENSITY {}", p.darkness.min(15)));
     }
-    line(&mut out, format!("DIRECTION {}", if p.upside_down { 1 } else { 0 }));
-    line(&mut out, format!("REFERENCE {},{}", dots(p.offset_x_mm, p.dpi).max(0), dots(p.offset_y_mm, p.dpi).max(0)));
+    match p.ribbon.as_str() {
+        "transfer" => line(&mut out, "SET RIBBON ON".into()),
+        "direct" => line(&mut out, "SET RIBBON OFF".into()),
+        _ => {}
+    }
+    line(&mut out, "DIRECTION 0".into());
+    line(&mut out, "REFERENCE 0,0".into());
     line(&mut out, format!("SET PEEL {}", if p.mode == "peel" { "ON" } else { "OFF" }));
     line(&mut out, format!("SET CUTTER {}", match p.mode.as_str() { "cut" => "1", "cut_end" => "BATCH", _ => "OFF" }));
-    for l in labels {
+    for (l, copies) in runs(labels, p) {
         line(&mut out, "CLS".into());
-        let m = &l.bitmap;
+        let m = adjust(&l.bitmap, p);
         out.extend_from_slice(format!("BITMAP 0,0,{},{},0,", m.bytes_per_row, m.height).as_bytes());
         // TSPL bitmaps print a dot where the bit is 0.
         out.extend(m.data.iter().map(|b| !b));
         out.extend_from_slice(b"\r\n");
-        line(&mut out, "PRINT 1,1".into());
+        line(&mut out, format!("PRINT 1,{copies}"));
+    }
+    out
+}
+
+/// Rows per EZPL `Q` graphic: small strips let blank paper be skipped.
+const EZPL_STRIP: u32 = 8;
+
+/// Build an EZPL job (Godex). NOT PROVEN on a Godex printer yet.
+///
+/// Commands and ranges are from the Godex EZPL Programmer's Manual (rev. J):
+/// `^Q` length and gap, `^W` width, `^H` darkness 0-19, `^S` speed, `^AT`/`^AD`
+/// ribbon or direct, `^D` cutter, `^O` dispenser, `^C` copies, `^P` quantity,
+/// `^L` … `E` one label, and `Qx,y,width,height` + data for the bitmap (x and
+/// y in dots, width in bytes, a 1 bit prints). Lines end in CR.
+pub fn ezpl_job(labels: &[JobLabel], p: &Printer, label_w_mm: f64, label_h_mm: f64) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    fn line(out: &mut Vec<u8>, s: &str) {
+        out.extend_from_slice(s.as_bytes());
+        out.push(b'\r');
+    }
+    let whole = |mm: f64| mm.round().max(1.0) as i64;
+    line(&mut out, &match p.media.as_str() {
+        "mark" => format!("^Q{},{},3+", whole(label_h_mm), whole(p.gap_mm)),
+        "continuous" => format!("^Q{},0,0", whole(label_h_mm)),
+        _ => format!("^Q{},{}", whole(label_h_mm), whole(p.gap_mm)),
+    });
+    line(&mut out, &format!("^W{}", label_w_mm.ceil() as i64));
+    match p.ribbon.as_str() {
+        "transfer" => line(&mut out, "^AT"),
+        "direct" => line(&mut out, "^AD"),
+        _ => {}
+    }
+    if p.speed > 0 {
+        line(&mut out, &format!("^S{}", p.speed.min(7)));
+    }
+    if p.darkness >= 0 {
+        line(&mut out, &format!("^H{:02}", p.darkness.min(19)));
+    }
+    line(&mut out, if p.mode == "peel" { "^O1" } else { "^O0" });
+    line(&mut out, &match p.mode.as_str() {
+        "cut" => "^D1".to_string(),
+        "cut_end" => format!("^D{}", labels.len().clamp(1, 32767)),
+        _ => "^D0".to_string(),
+    });
+    // The printer remembers ^C, so a count left by another program would
+    // multiply every label.
+    line(&mut out, "^C1");
+    for (l, copies) in runs(labels, p) {
+        let m = adjust(&l.bitmap, p);
+        line(&mut out, &format!("^P{copies}"));
+        line(&mut out, "^L");
+        let bpr = m.bytes_per_row as usize;
+        for y in (0..m.height).step_by(EZPL_STRIP as usize) {
+            let h = EZPL_STRIP.min(m.height - y);
+            let strip = &m.data[y as usize * bpr..(y + h) as usize * bpr];
+            // Only the byte columns with ink in them.
+            let used = |c: usize| strip.iter().skip(c).step_by(bpr).any(|b| *b != 0);
+            let Some(first) = (0..bpr).find(|c| used(*c)) else { continue };
+            let last = (first..bpr).rev().find(|c| used(*c)).unwrap_or(first);
+            line(&mut out, &format!("Q{},{y},{},{h}", first * 8, last - first + 1));
+            for row in strip.chunks(bpr) {
+                out.extend_from_slice(&row[first..=last]);
+            }
+            out.push(b'\r');
+        }
+        line(&mut out, "E");
     }
     out
 }
@@ -227,16 +363,23 @@ pub fn job(labels: &[JobLabel], p: &Printer, label_w_mm: f64, label_h_mm: f64) -
     match p.language.as_str() {
         "zpl" => Ok(zpl_job(labels, p, label_w_mm, label_h_mm)),
         "tspl" => Ok(tspl_job(labels, p, label_w_mm, label_h_mm)),
+        "ezpl" if labels.iter().any(|l| l.rfid_epc.is_some()) => Err("RFID writing is only available for ZPL printers".into()),
+        "ezpl" => Ok(ezpl_job(labels, p, label_w_mm, label_h_mm)),
         l => Err(format!("Printer language '{l}' is not supported for direct printing")),
     }
 }
 
-/// Send a job to a network printer (raw TCP, usually port 9100).
-pub fn send_tcp(host: &str, port: u16, data: &[u8]) -> Result<(), String> {
+/// Open a connection to a network printer.
+pub fn connect(host: &str, port: u16, timeout: Duration) -> Result<std::net::TcpStream, String> {
     use std::net::ToSocketAddrs;
     let port = if port == 0 { 9100 } else { port };
     let addr = (host.trim(), port).to_socket_addrs().map_err(|e| format!("Printer {host}: {e}"))?.next().ok_or_else(|| format!("Printer {host}: address not found"))?;
-    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("Cannot reach printer {host}:{port}: {e}"))?;
+    std::net::TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("Cannot reach printer {host}:{port}: {e}"))
+}
+
+/// Send a job to a network printer (raw TCP, usually port 9100).
+pub fn send_tcp(host: &str, port: u16, data: &[u8]) -> Result<(), String> {
+    let mut s = connect(host, port, Duration::from_secs(5))?;
     s.set_write_timeout(Some(Duration::from_secs(60))).ok();
     s.write_all(data).map_err(|e| format!("Sending to {host}:{port}: {e}"))?;
     s.flush().map_err(|e| e.to_string())
@@ -273,7 +416,7 @@ pub fn list_queues() -> Vec<String> {
 }
 
 #[cfg(windows)]
-mod winspool {
+pub(crate) mod winspool {
     use std::ffi::c_void;
 
     #[repr(C)]
@@ -299,6 +442,8 @@ mod winspool {
         pub fn StartPagePrinter(handle: *mut c_void) -> i32;
         pub fn EndPagePrinter(handle: *mut c_void) -> i32;
         pub fn WritePrinter(handle: *mut c_void, buf: *const c_void, len: u32, written: *mut u32) -> i32;
+        pub fn DocumentPropertiesW(hwnd: *mut c_void, printer: *mut c_void, device: *const u16, out: *mut u8, input: *const u8, mode: u32) -> i32;
+        pub fn DeviceCapabilitiesW(device: *const u16, port: *const u16, capability: u16, out: *mut u16, devmode: *const c_void) -> i32;
         pub fn EnumPrintersW(flags: u32, name: *const u16, level: u32, buf: *mut u8, len: u32, needed: *mut u32, returned: *mut u32) -> i32;
     }
 
@@ -472,6 +617,72 @@ mod tests {
         assert_eq!(t.windows(9).filter(|w| w == b"PRINT 1,1").count(), 2);
         let upside = rotate180(&sample());
         assert_eq!(upside.get(499, 39), sample().get(0, 0));
+    }
+
+    /// Read an EZPL job back into bitmaps the way the manual describes it.
+    fn read_ezpl(job: &[u8], w: u32, h: u32) -> Vec<(u32, Mono)> {
+        let mut out = Vec::new();
+        let (mut i, mut copies) = (0, 1);
+        let blank = || Mono { width: w, height: h, bytes_per_row: w.div_ceil(8), data: vec![0; (w.div_ceil(8) * h) as usize] };
+        let mut cur = blank();
+        while i < job.len() {
+            let end = i + job[i..].iter().position(|b| *b == b'\r').unwrap();
+            let l = std::str::from_utf8(&job[i..end]).unwrap();
+            i = end + 1;
+            if let Some(n) = l.strip_prefix("^P") {
+                copies = n.parse().unwrap();
+            } else if l == "E" {
+                out.push((copies, std::mem::replace(&mut cur, blank())));
+            } else if let Some(q) = l.strip_prefix('Q') {
+                let v: Vec<u32> = q.split(',').map(|x| x.parse().unwrap()).collect();
+                assert_eq!(v[0] % 8, 0);
+                for row in 0..v[3] {
+                    for c in 0..v[2] {
+                        cur.data[((v[1] + row) * cur.bytes_per_row + v[0] / 8 + c) as usize] = job[i + (row * v[2] + c) as usize];
+                    }
+                }
+                i += (v[2] * v[3]) as usize;
+                assert_eq!(job[i], b'\r');
+                i += 1;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn ezpl_jobs() {
+        let mut other = sample();
+        other.data[3] ^= 0xff;
+        let l = |b: &Mono| JobLabel { bitmap: b.clone(), rfid_epc: None };
+        let labels = vec![l(&sample()), l(&sample()), l(&sample()), l(&other)];
+        let p = Printer { language: "ezpl".into(), dpi: 600, darkness: 25, speed: 3, ribbon: "transfer".into(), ..Default::default() };
+        let j = job(&labels, &p, 100.4, 50.0).unwrap();
+        assert!(j.starts_with(b"^Q50,3\r^W101\r^AT\r^S3\r^H19\r^O0\r^D0\r^C1\r^P3\r^L\r"), "{}", String::from_utf8_lossy(&j[..60]));
+        let back = read_ezpl(&j, 500, 40);
+        assert_eq!(back, vec![(3, sample()), (1, other)]);
+        // Cutting: every label on its own so the cutter sees each one.
+        let j = ezpl_job(&labels, &Printer { mode: "cut".into(), media: "continuous".into(), ..p.clone() }, 100.0, 50.0);
+        assert_eq!(read_ezpl(&j, 500, 40).len(), 4);
+        assert!(j.starts_with(b"^Q50,0,0\r"));
+        let rfid = [JobLabel { bitmap: sample(), rfid_epc: Some("3034".into()) }];
+        assert!(job(&rfid, &p, 100.0, 50.0).is_err());
+    }
+
+    #[test]
+    fn copies_and_shifts() {
+        let labels = vec![JobLabel { bitmap: sample(), rfid_epc: None }; 5];
+        let z = String::from_utf8(zpl_job(&labels, &Printer::default(), 60.0, 5.0)).unwrap();
+        assert_eq!(z.matches("^XA").count(), 1);
+        assert!(z.contains("^PQ5\n"));
+        assert!(String::from_utf8_lossy(&tspl_job(&labels, &Printer::default(), 60.0, 5.0)).contains("PRINT 1,5"));
+        // 1 mm left and up at 203 dpi is 8 dots.
+        let p = Printer { offset_x_mm: -1.0, offset_y_mm: -1.0, ..Default::default() };
+        let (m, a) = (sample(), adjust(&sample(), &p));
+        assert_eq!((a.width, a.height), (m.width, m.height));
+        for (x, y) in [(0, 0), (292, 1), (470, 4), (491, 31)] {
+            assert_eq!(a.get(x, y), m.get(x + 8, y + 8), "{x},{y}");
+        }
+        assert!(!a.get(499, 0) && !a.get(0, 39));
     }
 
     #[test]

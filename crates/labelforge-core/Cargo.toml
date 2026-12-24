@@ -1,6 +1,6 @@
 [package]
 name = "labelforge-core"
-version = "0.2.0"
+version = "0.4.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 description = "LabelForge label model, barcode encoding, serial patterns and rendering"
@@ -13,6 +13,7 @@ resvg = "0.45"
 ttf-parser = "0.25"
 svg2pdf = "0.13"
 pdf-writer = "0.12"
+getrandom = "0.3"
 
 [build-dependencies]
 cc = "1"

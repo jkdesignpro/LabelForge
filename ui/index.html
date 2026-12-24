@@ -11,49 +11,51 @@
 <div id="app">
   <header class="toolbar">
     <span class="brand">LabelForge</span>
-    <button data-act="new" title="New label (Ctrl+N)">New</button>
+    <button data-act="new" title="New label, templates and recent labels (Ctrl+N)">New…</button>
     <button data-act="open" title="Open (Ctrl+O)">Open</button>
     <button data-act="save" title="Save (Ctrl+S)">Save</button>
-    <button data-act="saveas">Save as</button>
-    <button data-act="example">Example</button>
+    <button data-act="saveas" title="Save under another name (Ctrl+Shift+S)">Save as</button>
+    <select id="exportfmt" title="Export"><option value="">Export…</option><option value="png">PNG (this label)</option><option value="pdf">PDF (print run)</option><option value="svg">SVG (this label)</option><option value="svgcut">SVG with cut lines</option></select>
     <span class="sep"></span>
     <button data-act="undo" title="Undo (Ctrl+Z)">Undo</button>
     <button data-act="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
     <span class="sep"></span>
-    <button data-act="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
+    <button data-act="dup" title="Duplicate (Ctrl+D). Ctrl+C and Ctrl+V copy between labels.">Duplicate</button>
     <button data-act="del" title="Delete (Del)">Delete</button>
     <button data-act="front">To front</button>
     <button data-act="back">To back</button>
-    <span class="sep"></span>
-    <label class="inline"><input type="checkbox" id="snap" checked> Snap 0.5 mm</label>
-    <label class="inline"><input type="checkbox" id="rulers" checked> Rulers</label>
-    <label class="inline">Zoom <select id="zoom">
-      <option value="fit" selected>Fit</option><option value="1">100%</option><option value="2">200%</option><option value="3">300%</option><option value="4">400%</option>
-      <option value="6">600%</option><option value="8">800%</option></select></label>
     <span class="grow"></span>
-    <select id="exportfmt" title="Export"><option value="">Export…</option><option value="png">PNG (this label)</option><option value="pdf">PDF (print run)</option><option value="svg">SVG (this label)</option></select>
-    <button data-act="printers" title="Set up label printers for direct printing">Printers…</button>
-    <button data-act="history" title="Print history">History</button>
+    <button data-act="station" title="Big, simple screen for the people who print">Print station</button>
+    <button data-act="history" title="Print history and reprints">History</button>
+    <button data-act="printers" title="Set up label printers">Printers…</button>
+    <button data-act="settings" title="Folders, sharing, counters">Settings…</button>
     <button data-act="print" class="primary" title="Print (Ctrl+P)">Print…</button>
   </header>
 
   <aside class="palette">
     <h3>Add</h3>
-    <button data-add="text">Text</button>
-    <button data-add="barcode">Barcode</button>
-    <button data-add="qr">QR code</button>
-    <button data-add="datamatrix">Data Matrix</button>
-    <button data-add="rect">Rectangle</button>
-    <button data-add="ellipse">Ellipse</button>
-    <button data-add="line">Line</button>
-    <button data-add="image">Image…</button>
-    <button data-add="symbol">Symbol…</button>
+    <div class="addgrid">
+      <button data-add="text">Text</button>
+      <button data-add="barcode">Barcode</button>
+      <button data-add="qr">QR code</button>
+      <button data-add="datamatrix">Data Matrix</button>
+      <button data-add="rect">Rectangle</button>
+      <button data-add="ellipse">Ellipse</button>
+      <button data-add="line">Line</button>
+      <select id="addshape" title="Add a shape"></select>
+      <button data-add="image">Picture…</button>
+      <button data-add="symbol">Symbol…</button>
+      <button data-add="cut" title="Outline for print-and-cut machines such as the Rebo SMS-R1">Cut line</button>
+    </div>
     <input type="file" id="imagefile" accept="image/png,image/jpeg,image/svg+xml" hidden>
     <input type="file" id="openfile" accept=".lfl,application/json" hidden>
+    <input type="file" id="svgfile" accept=".svg,image/svg+xml" hidden>
 
     <h3>Label</h3>
     <div class="form" id="labelform">
       <label>Name <input data-l="name"></label>
+      <label>Made for <select data-l="model"><option value="">Any printer</option><option value="sms-r1">Rebo SMS-R1</option></select></label>
+      <label id="taperow">Tape <select data-l="tape" id="tape"></select></label>
       <label>Width mm <input type="number" step="0.1" min="5" data-l="width_mm"></label>
       <label>Height mm <input type="number" step="0.1" min="5" data-l="height_mm"></label>
       <label>Corner mm <input type="number" step="0.1" min="0" data-l="corner_radius_mm"></label>
@@ -66,13 +68,27 @@
     <div id="datapanel" class="hint">No data source. Labels print from prompts and counters.</div>
 
     <h3>Objects</h3>
-    <ol id="objlist"></ol>
+    <ol id="objlist" title="Drag to change what lies on top"></ol>
+
+    <h3>Layers <button class="small" id="addlayer" title="Selected objects go on the new layer">+ Add</button></h3>
+    <div id="layers"></div>
   </aside>
 
+  <div class="viewbar">
+    <label class="inline">Snap <select id="snap"><option value="0">Off</option><option value="0.1">0.1 mm</option><option value="0.5" selected>0.5 mm</option><option value="1">1 mm</option><option value="2.5">2.5 mm</option><option value="5">5 mm</option></select></label>
+    <label class="inline"><input type="checkbox" id="showgrid"> Grid</label>
+    <label class="inline" title="Line up with other objects while dragging. Hold Alt to move freely."><input type="checkbox" id="guides" checked> Guides</label>
+    <label class="inline"><input type="checkbox" id="rulers" checked> Rulers</label>
+    <span class="grow"></span>
+    <label class="inline">Zoom <select id="zoom">
+      <option value="fit" selected>Fit</option><option value="0.5">50%</option><option value="1">100%</option><option value="2">200%</option><option value="3">300%</option><option value="4">400%</option>
+      <option value="6">600%</option><option value="8">800%</option></select></label>
+  </div>
   <main class="stage" id="stage">
     <div class="paper" id="paper">
       <div id="rulerx" class="ruler x"></div><div id="rulery" class="ruler y"></div>
       <div id="svghost"></div>
+      <div id="grid"></div>
       <div id="overlay"></div>
     </div>
   </main>
@@ -80,6 +96,9 @@
   <aside class="props">
     <h3>Properties</h3>
     <div id="props" class="form"><p class="hint">Select an object, or add one from the left.</p></div>
+
+    <h3>Checks</h3>
+    <ul id="checks"></ul>
 
     <h3>Variables <button class="small" id="addvar">+ Add</button></h3>
     <p class="hint">Use <code>{name}</code> in text and barcode data.</p>
@@ -110,11 +129,14 @@
     <label>Printer <select id="pprinter"></select></label>
     <div id="promptfields"></div>
     <p id="pdata" class="hint"></p>
-    <label><span id="pqtylabel">Quantity</span> <input type="number" id="pqty" min="1" max="10000" value="1"></label>
+    <label id="pqtyrow"><span id="pqtylabel">Quantity</span> <input type="number" id="pqty" min="1" max="10000" value="1"></label>
+    <label>Only labels <span class="row"><input type="number" id="pfrom" min="1" placeholder="1" title="First label to print"> to <input type="number" id="pto" min="1" title="Last label to print"></span></label>
     <label id="pskiprow">Skip positions <input type="number" id="pskip" min="0" value="0" title="Label positions already used on the first sheet"></label>
-    <label>First serial position <input type="number" id="pstart" min="0" value="0"></label>
-    <p class="hint">Serial variables count from their start value plus this position.</p>
+    <label id="pstartrow">First serial position <input type="number" id="pstart" min="0" value="0"></label>
+    <p class="hint" id="pstarthint">Serial variables count from their start value plus this position.</p>
+    <label class="check" id="pcutrow">Include cut lines <input type="checkbox" id="pcut" title="For print-and-cut machines"></label>
     <div class="previewrow"><div><b>First</b><div id="pfirst" class="pprev"></div></div><div><b>Last</b><div id="plast" class="pprev"></div></div></div>
+    <p id="pwarn" class="hint"></p>
     <p id="perr" class="err"></p>
     <menu>
       <button value="cancel">Cancel</button>
@@ -174,24 +196,52 @@
   </form>
 </dialog>
 
-<dialog id="symdlg">
+<dialog id="symdlg" class="wide">
   <form method="dialog">
     <h2>Symbols</h2>
-    <p class="hint">LabelForge's own simple pictograms. For signs that must meet a standard (such as ISO 7010), use the official artwork as an image.</p>
+    <div class="searchrow">
+      <input id="symfind" type="search" placeholder="Search, e.g. fire, arrow, position" autocomplete="off">
+      <select id="symfrom" title="Where to look"><option value="">Everything</option><option value="built">LabelForge symbols</option><option value="mine">My folders</option><option value="icons">Icon library (7,000+)</option></select>
+      <select id="symgroup" title="Group"></select>
+      <select id="symcolour" title="Colour"></select>
+    </div>
     <div id="symgrid" class="symgrid"></div>
-    <menu><button value="cancel">Close</button></menu>
+    <p id="symerr" class="err"></p>
+    <p class="hint">The safety pictures here are general pictograms. For signs that must meet a standard (such as ISO 7010 or GHS), put the official artwork in your symbol folder.</p>
+    <menu><button type="button" id="symadd">Add my own…</button><button type="button" id="symfolders">Symbol folders…</button><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="startdlg" class="wide">
+  <form method="dialog">
+    <h2>New label</h2>
+    <div class="startcols"><div><h3>Start from</h3><div id="tplgrid"></div></div><div><h3>Recent</h3><ul id="recent"></ul></div></div>
+    <menu><button type="button" id="savetpl" title="Keep the label you are working on as a template">Save this label as a template</button><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="setdlg" class="wide">
+  <form method="dialog" class="form">
+    <h2>Settings</h2>
+    <h3>Folders</h3><div id="setfolders"></div>
+    <h3>Sharing and automation</h3><div id="setshare"></div>
+    <h3>Counters</h3><div id="setcounters"></div>
+    <p id="setabout" class="hint"></p>
+    <p id="seterr" class="err"></p>
+    <menu><button type="button" id="setsave" class="primary">Save</button><button value="cancel">Close</button></menu>
   </form>
 </dialog>
 
 <dialog id="prndlg">
   <form method="dialog" class="form" id="prnform">
     <h2>Label printers</h2>
-    <p class="hint">For direct printing in the printer's own language (fast, exact, no driver). Any printer also works through the system print dialog.</p>
+    <p class="hint">Printers set up here print with one click. Any other printer still works through the system print dialog.</p>
     <label>Saved <select id="prnpick"></select></label>
     <div id="prnfields"></div>
     <p id="prnerr"></p>
     <menu>
       <button type="button" id="prndel">Delete</button>
+      <button type="button" id="prnstatus">Check status</button>
       <button type="button" id="prntest">Print test label</button>
       <button type="button" id="prnsave" class="primary">Save</button>
       <button value="cancel">Close</button>
@@ -199,14 +249,17 @@
   </form>
 </dialog>
 
-<dialog id="histdlg">
+<dialog id="histdlg" class="wide">
   <form method="dialog">
     <h2>Print history</h2>
+    <input id="histfind" type="search" placeholder="Search label, printer, serial number…" autocomplete="off">
+    <p id="histerr" class="err"></p>
     <div id="histlist" class="datapreview"></div>
     <menu><button type="button" id="histcsv">Save as CSV</button><button value="cancel">Close</button></menu>
   </form>
 </dialog>
 
+<div id="station" hidden></div>
 <div id="printroot"></div>
 <script type="module" src="app.js"></script>
 </body>

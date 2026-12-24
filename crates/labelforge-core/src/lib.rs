@@ -4,13 +4,19 @@
 pub mod api;
 pub mod barcode;
 pub mod counters;
+pub mod driver;
 pub mod expr;
+pub mod library;
 pub mod model;
 pub mod pattern;
 pub mod printer;
 pub mod raster;
+pub mod remote;
 pub mod render;
+pub mod sms_r1;
+pub mod status;
 pub mod text;
+pub mod vector;
 
 pub use model::*;
 
@@ -59,7 +65,8 @@ pub fn resolve(label: &Label, run: &Run, now: NaiveDateTime) -> Result<HashMap<S
                 values.insert(v.name.clone(), inputs.get(&v.name).unwrap_or(value).clone());
             }
             VarSource::Prompt { default, rules, .. } => {
-                let given = inputs.get(&v.name).cloned().unwrap_or_else(|| default.clone());
+                // A data column of the same name answers the prompt.
+                let given = inputs.get(&v.name).or_else(|| run.record?.get(&v.name)).unwrap_or(default).clone();
                 let checked = if run.check_rules { rules.check(&v.name, &given)? } else { given };
                 values.insert(v.name.clone(), checked);
             }
@@ -81,7 +88,7 @@ pub fn resolve(label: &Label, run: &Run, now: NaiveDateTime) -> Result<HashMap<S
             VarSource::Serial { pattern, start, step } => {
                 pattern::expand(pattern, &pattern::Context { seq: start + index * step, now, vars: &values })
             }
-            VarSource::Global { counter, pattern, step } => {
+            VarSource::Global { counter, pattern, step, .. } => {
                 let base = run.counters.and_then(|c| c.get(counter)).copied().unwrap_or(0);
                 pattern::expand(pattern, &pattern::Context { seq: base + index * step, now, vars: &values })
             }
@@ -136,7 +143,7 @@ mod tests {
         assert!(!l.objects.is_empty());
         let now = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap().and_hms_opt(9, 0, 0).unwrap();
         let v = resolve_values(&l, &HashMap::new(), 0, now).unwrap();
-        let (_, errs) = render::render_svg(&l, &v, &render::RenderOptions { outline: false });
+        let (_, errs) = render::render_svg(&l, &v, &render::RenderOptions::default());
         assert!(errs.is_empty(), "{errs:?}");
     }
 }
@@ -153,7 +160,7 @@ mod v02_tests {
         l.variables = vec![
             Variable { name: "part".into(), source: VarSource::Prompt { prompt: "Part".into(), default: String::new(), rules } },
             Variable { name: "expiry".into(), source: VarSource::Date { pattern: "{DD}/{MM}/{YYYY}".into(), offset_days: 30, offset_months: 0 } },
-            Variable { name: "sn".into(), source: VarSource::Global { counter: "shop".into(), pattern: "S{SEQ:00000}".into(), step: 1 } },
+            Variable { name: "sn".into(), source: VarSource::Global { counter: "shop".into(), pattern: "S{SEQ:00000}".into(), step: 1, reset: String::new() } },
             Variable { name: "code".into(), source: VarSource::Formula { expr: r#"LEFT(part, 4) & "/" & sn"#.into() } },
         ];
         let now = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap().and_hms_opt(9, 0, 0).unwrap();

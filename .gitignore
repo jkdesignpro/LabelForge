@@ -3,3 +3,4 @@
 /src-tauri/gen
 /barcode-check
 .DS_Store
+__pycache__/

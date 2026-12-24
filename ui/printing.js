@@ -1,0 +1,308 @@
+// LabelForge printing: the print dialog, printers and print history.
+// Free software under the GNU AGPL v3 or later.
+
+import { $, $$, TAURI, ask, call, esc, exportText, remember, state, status, why } from './core.js';
+import { runRecords } from './data.js';
+import { renderCanvas } from './canvas.js';
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const runTotal = (run) => (run.records?.length ? run.records.reduce((n, r) => n + r.copies, 0) : run.quantity);
+
+// ---------- questions ----------
+const askKey = (label, v) => `ask.${label.name}.${v.name}`;
+/** Input fields for the values a label asks for. */
+export function promptFields(label) {
+  return label.variables.filter((v) => v.source === 'prompt').map((v) => {
+    const opts = v.rules?.options || [];
+    const text = esc(v.prompt || v.name) + (v.rules?.required ? ' *' : '');
+    const val = v.rules?.remember ? remember.get(askKey(label, v), v.default || '') : v.default || '';
+    if (opts.length) return `<label>${text} <select data-p="${esc(v.name)}">${opts.map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+    const mx = v.rules?.max_len ? `maxlength="${v.rules.max_len}"` : '';
+    return `<label>${text} <input data-p="${esc(v.name)}" value="${esc(val)}" ${mx} autocomplete="off"></label>`;
+  }).join('');
+}
+export const promptValues = (el) => Object.fromEntries($$('[data-p]', el).map((x) => [x.dataset.p, x.value]));
+function rememberAnswers(run) {
+  for (const v of run.label.variables) if (v.source === 'prompt' && v.rules?.remember && run.inputs[v.name] !== undefined) remember.set(askKey(run.label, v), run.inputs[v.name]);
+}
+
+// ---------- sending ----------
+const now = () => new Date().toLocaleString('sv-SE'); // 2026-12-24 09:30:00
+/** Take the numbers this run needs from the shared counters. */
+export async function reserve(run) {
+  if (!run.label.variables.some((v) => v.source === 'global')) return run;
+  return { ...run, counters: await call('reserve_counters', { label: run.label, quantity: runTotal(run) }) };
+}
+/** Print a run on a saved printer, or with '' through the system dialog. */
+export async function send(run, printerName, file = '', reprintOf = '') {
+  rememberAnswers(run);
+  const total = run.only ? run.only[1] - run.only[0] + 1 : runTotal(run);
+  if (printerName) {
+    const printer = state.printers.find((p) => p.name === printerName);
+    if (!printer) throw new Error(`The printer '${printerName}' is no longer set up`);
+    status(`Sending ${plural(total, 'label')} to ${printerName}…`);
+    const rec = await call('print_direct', { req: { run, printer }, file, reprint_of: reprintOf });
+    return `Printed ${plural(rec.count, 'label')} on ${printerName}`;
+  }
+  run = { ...run, at: run.at || now() };
+  const pages = await call('render_pages', { req: run });
+  const L = run.label;
+  const [pw, ph] = L.sheet ? [L.sheet.page_width_mm, L.sheet.page_height_mm] : [L.width_mm, L.height_mm];
+  let style = $('#pagestyle');
+  if (!style) { style = document.createElement('style'); style.id = 'pagestyle'; document.head.appendChild(style); }
+  style.textContent = `@page { size: ${pw}mm ${ph}mm; margin: 0; } #printroot .page { width: ${pw}mm; height: ${ph}mm; }`;
+  $('#printroot').innerHTML = pages.map((svg) => `<div class="page">${svg}</div>`).join('');
+  if (TAURI) await call('print_page'); else window.print();
+  // The dialog does not say whether the user printed; log it as sent.
+  await call('log_print', { run, file, reprint_of: reprintOf });
+  return `Sent ${plural(total, 'label')} to the print dialog`;
+}
+export function printerOptions(current) {
+  return `<option value="">System print dialog (any printer, sheets)</option>` + state.printers.map((p) => `<option ${p.name === current ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+}
+
+// ---------- print dialog ----------
+let again = null; // { run, id } while reprinting from the history
+function printJob() {
+  const num = (id, min) => Math.max(min, parseInt($(id).value, 10) || min);
+  let run;
+  if (again) run = { ...again.run };
+  else {
+    const L = state.label;
+    run = { label: L, inputs: promptValues($('#promptfields')), index: num('#pstart', 0), counters: state.counters, skip: L.sheet ? num('#pskip', 0) : 0, quantity: num('#pqty', 1), records: state.data ? runRecords(num('#pqty', 1)) : [] };
+  }
+  const total = run.records?.length || (!again && state.data) ? runTotal({ ...run, quantity: 0 }) : run.quantity;
+  const from = parseInt($('#pfrom').value, 10) || 1, to = parseInt($('#pto').value, 10) || total;
+  run.only = from > 1 || to < total ? [from, to] : null;
+  run.cut_lines = $('#pcut').checked;
+  return { run, total };
+}
+let previewSeq = 0;
+async function updatePrintPreview() {
+  const seq = ++previewSeq;
+  const err = $('#perr');
+  try {
+    const { run, total } = printJob();
+    $('#pdata').textContent = again ? `Printed before: ${plural(total, 'label')}, with the same numbers and dates.`
+      : state.data ? `${plural(run.records.length, 'record')} from the data source, ${plural(total, 'label')} in all.` : '';
+    $('#pto').placeholder = total;
+    const direct = !!$('#pprinter').value;
+    $('#pcutrow').style.display = !direct && run.label.objects.some((o) => o.kind.cut) ? '' : 'none';
+    if (!total) throw new Error('Nothing to print: no records selected, or every quantity is 0');
+    if (total > 100000) throw new Error(`${total} labels is more than the 100000 per run limit`);
+    const [from, to] = run.only || [1, total];
+    if (from > to || to > total) throw new Error(`Choose labels between 1 and ${total}`);
+    // The record that label number `n` prints from, and how it renders.
+    const one = (n) => {
+      let i = n - 1, record = {};
+      for (const r of run.records || []) { if (i < r.copies) { record = r.values; break; } i -= r.copies; }
+      // outline: false applies the input rules, so problems show before printing.
+      return call('render', { req: { label: run.label, inputs: run.inputs, index: (run.index || 0) + n - 1, outline: false, counters: run.counters, record, at: run.at || null } });
+    };
+    const [first, last] = await Promise.all([one(from), one(to)]);
+    if (seq !== previewSeq) return;
+    $('#pfirst').innerHTML = first.svg;
+    $('#plast').innerHTML = last.svg;
+    const errs = [...new Set([...first.errors, ...last.errors])];
+    $('#pwarn').textContent = [...new Set([...first.warnings, ...last.warnings])].join('; ');
+    err.textContent = errs.join('; ');
+    $('#pgo').disabled = errs.length > 0;
+  } catch (e) { if (seq === previewSeq) { err.textContent = why(e); $('#pgo').disabled = true; } }
+}
+export function openPrint(old = null) {
+  again = old;
+  const label = old ? old.run.label : state.label;
+  $('#printdlg h2').textContent = old ? `Reprint: ${label.name}` : 'Print';
+  $('#promptfields').innerHTML = old ? '' : promptFields(label);
+  $('#pprinter').innerHTML = printerOptions(label.sheet ? '' : remember.get('printer', ''));
+  if (label.sheet) $('#pprinter').value = '';
+  $('#pqtylabel').textContent = state.data ? 'Copies of each record' : 'Quantity';
+  for (const id of ['#pqtyrow', '#pstartrow', '#pstarthint']) $(id).style.display = old ? 'none' : '';
+  $('#pskiprow').style.display = label.sheet && !old ? '' : 'none';
+  $('#pcut').checked = label.model === 'sms-r1';
+  $('#pqty').value = 1;
+  $('#pskip').value = $('#pstart').value = 0;
+  $('#pfrom').value = $('#pto').value = '';
+  $('#pwarn').textContent = '';
+  $('#printdlg').returnValue = '';
+  $('#printdlg').showModal();
+  updatePrintPreview();
+}
+$('#printdlg').addEventListener('input', updatePrintPreview);
+$('#printdlg').addEventListener('close', async () => {
+  if ($('#printdlg').returnValue !== 'default') return;
+  try {
+    const { run } = printJob();
+    const name = $('#pprinter').value;
+    remember.set('printer', name);
+    const msg = await send(again ? run : await reserve(run), name, again ? '' : state.path || '', again ? again.id : '');
+    await renderCanvas();
+    status(msg);
+  } catch (e) { status('Print failed: ' + why(e), true); }
+});
+
+// ---------- label printers ----------
+const BASE = { name: '', language: 'zpl', model: '', connection: 'tcp', host: '', port: 9100, queue: '', dpi: 203, darkness: -1, speed: 0, offset_x_mm: 0, offset_y_mm: 0, media: 'gap', gap_mm: 3, mode: 'tear', threshold: 160, upside_down: false, quarter_turn: false, ribbon: '', driver_settings: '', key: '' };
+// [key, name, settings]
+const TYPES = [
+  ['zpl', 'Zebra, or any printer that understands ZPL', { language: 'zpl', model: '' }],
+  ['ezpl', 'Godex (EZPL)', { language: 'ezpl', model: '' }],
+  ['tspl', 'TSC and compatibles (TSPL)', { language: 'tspl', model: '' }],
+  ['sms-r1', 'Rebo SMS-R1 (print and cut)', { language: 'driver', model: 'sms-r1', dpi: 300 }],
+  ['driver', 'Any other printer installed on this computer', { language: 'driver', model: '' }],
+  ['remote', 'A printer shared by LabelForge on another computer', { connection: 'remote', port: 9180, model: '' }],
+];
+const typeOf = (p) => (p.connection === 'remote' ? 'remote' : p.model || p.language);
+const WINDOWS = /Windows/.test(navigator.userAgent);
+let cur = null, oldName = '', queues = [], shared = [];
+export async function loadPrinters() {
+  try { state.printers = (await call('get_settings')).printers || []; } catch (e) { state.printers = []; }
+}
+function prnFields() {
+  const p = cur, type = typeOf(p);
+  const inp = (label, key, kind = 'text', extra = '') => `<label>${label} <input type="${kind}" data-p2="${key}" value="${esc(p[key] ?? '')}" ${extra}></label>`;
+  const sel = (label, key, opts) => `<label>${label} <select data-p2="${key}">${opts.map(([v, t]) => `<option value="${v}" ${String(p[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const list = (label, names) => `<label>${label} <select data-p2="queue"><option value="">Choose…</option>${[...new Set([...names, p.queue].filter(Boolean))].map((q) => `<option ${q === p.queue ? 'selected' : ''}>${esc(q)}</option>`).join('')}</select></label>`;
+  const check = (label, key) => `<label class="check">${label} <input type="checkbox" data-p2="${key}" ${p[key] ? 'checked' : ''}></label>`;
+  const dpi = sel('Resolution', 'dpi', [[203, '203 dpi (8 dots/mm)'], [300, '300 dpi (12 dots/mm)'], [600, '600 dpi (24 dots/mm)']]);
+  let h = inp('Name', 'name', 'text', 'placeholder="e.g. Godex shop floor"');
+  h += `<label>Printer type <select id="prntype">${TYPES.map(([k, t]) => `<option value="${k}" ${k === type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  let hint;
+  if (type === 'remote') {
+    h += inp('Address', 'host', 'text', 'placeholder="192.168.1.50"') + inp('Port', 'port', 'number', 'min="1" max="65535"');
+    h += inp('Access key', 'key', 'text', `placeholder="${oldName ? 'leave empty to keep the saved key' : 'from Settings > Sharing on the other computer'}" autocomplete="off"`);
+    h += `${list('Printer there', shared)}<div class="btnrow"><button type="button" class="small" id="prnfind">List its printers</button></div>`;
+    hint = 'On the other computer, turn on Settings > Sharing. Use this only on a network you trust.';
+  } else if (p.language === 'driver') {
+    h += list(type === 'sms-r1' ? 'SMS-R1 printer' : 'Installed printer', queues);
+    if (type === 'driver') h += dpi;
+    if (WINDOWS) h += `<div class="btnrow"><button type="button" class="small" id="prnset">Driver settings…</button><span class="hint">${p.driver_settings ? 'Your choices are saved with this printer.' : "Using the driver's own defaults."}</span></div>`;
+    h += check('Turn 90°', 'quarter_turn');
+    hint = type === 'sms-r1'
+      ? "Rebo makes a driver for Windows only. Install it (network or USB), then pick the printer here. To print from a Mac or Linux computer, share it from the Windows one. Ribbon colours and cut lines are sent the way Rebo's manual asks. NOT PROVEN on a real SMS-R1 yet."
+      : 'Uses the printer\'s own driver, so any label or office printer works. Paper size follows the label.';
+  } else {
+    h += sel('Connection', 'connection', [['tcp', 'Network'], ['queue', 'USB (print queue on this computer)']]);
+    h += p.connection === 'tcp' ? inp('IP address / name', 'host', 'text', 'placeholder="192.168.1.50"') + inp('Port', 'port', 'number', 'min="1" max="65535"') : list('Queue', queues);
+    h += dpi;
+    h += inp('Darkness', 'darkness', 'number', `min="-1" max="${{ zpl: 30, tspl: 15, ezpl: 19 }[p.language]}" title="-1 = keep the printer's setting"`);
+    h += inp('Speed in/s', 'speed', 'number', 'min="0" max="14" title="0 = keep the printer\'s setting"');
+    h += sel('Print method', 'ribbon', [['', "Keep the printer's setting"], ['transfer', 'With a ribbon'], ['direct', 'Heat-sensitive labels']]);
+    h += sel('Media', 'media', [['gap', 'Labels with gaps'], ['mark', 'Black mark'], ['continuous', 'Continuous']]);
+    if (p.language !== 'zpl') h += inp('Gap mm', 'gap_mm', 'number', 'step="0.1" min="0"');
+    h += sel('After printing', 'mode', [['tear', 'Tear off'], ['peel', 'Peel off'], ['cut', 'Cut every label'], ['cut_end', 'Cut at the end of the job']]);
+    h += inp('Shift right mm', 'offset_x_mm', 'number', 'step="0.1"') + inp('Shift down mm', 'offset_y_mm', 'number', 'step="0.1"');
+    h += inp('Black below', 'threshold', 'number', 'min="1" max="254" title="Grey level 0-255 that prints black"');
+    h += check('Upside down', 'upside_down') + check('Turn 90°', 'quarter_turn');
+    hint = 'NOT PROVEN on a real printer yet: EZPL, TSPL, cutter and peel modes, RFID. Print a test label first.';
+  }
+  $('#prnfields').innerHTML = `${h}<p class="hint">${hint}</p>`;
+  $('#prnstatus').disabled = p.language === 'driver' && type !== 'remote';
+  if ($('#prnfind')) $('#prnfind').onclick = act(async () => {
+    shared = (await call('remote_printers', { printer: withOldKey() })).map((x) => x.name);
+    if (!p.queue && shared.length === 1) p.queue = shared[0];
+    prnFields();
+    return shared.length ? `Found ${plural(shared.length, 'printer')}.` : 'Connected, but it has no printers to share.';
+  });
+  if ($('#prnset')) $('#prnset').onclick = act(async () => {
+    const r = await call('driver_settings', { printer: p });
+    if (!r) return '';
+    p.driver_settings = r;
+    prnFields();
+    return 'Press Save to keep these driver settings.';
+  });
+}
+// The saved key is stored under the saved name.
+const withOldKey = () => (cur.key || !oldName ? cur : { ...cur, name: oldName });
+const prnMsg = (t, ok) => { $('#prnerr').textContent = t; $('#prnerr').className = ok ? 'ok' : 'err'; };
+const act = (fn) => async () => {
+  prnMsg('Working…', true);
+  try { prnMsg(await fn(), true); } catch (e) { prnMsg(why(e)); }
+};
+export function openPrinters(name = '') {
+  $('#prnpick').innerHTML = `<option value="">New printer…</option>` + state.printers.map((p) => `<option ${p.name === name ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const p = state.printers.find((x) => x.name === name);
+  cur = { ...BASE, ...(p || {}) };
+  oldName = p ? p.name : '';
+  prnMsg('', true);
+  prnFields();
+  if (!$('#prndlg').open) $('#prndlg').showModal();
+  call('list_queues').then((q) => { queues = q; if (cur.connection === 'queue') prnFields(); }).catch(() => {});
+}
+$('#prnpick').onchange = (e) => openPrinters(e.target.value);
+$('#prnfields').addEventListener('change', (e) => {
+  if (e.target.id === 'prntype') {
+    const t = TYPES.find((x) => x[0] === e.target.value);
+    const was = cur.connection;
+    Object.assign(cur, t[2]);
+    if (t[0] !== 'remote') {
+      cur.connection = t[2].language === 'driver' ? 'queue' : was === 'remote' ? 'tcp' : was;
+      if (was === 'remote') cur.port = 9100;
+    }
+    if (was === 'remote' || t[0] === 'remote') cur.queue = '';
+    prnFields();
+    return;
+  }
+  const k = e.target.dataset.p2;
+  if (!k) return;
+  let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (e.target.type === 'number' || k === 'dpi') v = parseFloat(v) || 0;
+  // Driver settings belong to one installed printer.
+  if (k === 'queue' && v !== cur.queue) cur.driver_settings = '';
+  cur[k] = v;
+  if (k === 'connection' || k === 'queue') prnFields();
+});
+$('#prnsave').onclick = act(async () => {
+  await call('save_printer', { printer: cur, old_name: oldName });
+  await loadPrinters();
+  openPrinters(cur.name.trim());
+  return 'Saved.';
+});
+$('#prntest').onclick = act(() => call('test_printer', { printer: withOldKey() }));
+$('#prnstatus').onclick = act(async () => {
+  const s = await call('printer_status', { printer: withOldKey() });
+  if (!s.ok) throw new Error(s.text);
+  return s.text;
+});
+$('#prndel').onclick = async () => {
+  if (!oldName || !(await ask(`Delete the printer '${oldName}'?`))) return;
+  try { await call('delete_printer', { name: oldName }); await loadPrinters(); openPrinters(''); } catch (e) { prnMsg(why(e)); }
+};
+
+// ---------- print history ----------
+let history = [];
+const keyValues = (v) => Object.entries(v || {}).slice(0, 4).map(([k, x]) => `${k}=${x}`).join(', ');
+function renderHistory() {
+  const q = $('#histfind').value.trim().toLowerCase();
+  const rows = history.map((h, i) => [h, i]).filter(([h]) => !q || JSON.stringify([h.time, h.label, h.file, h.printer, h.first, h.last]).toLowerCase().includes(q));
+  $('#histlist').innerHTML = rows.length
+    ? `<table><thead><tr><th>Time</th><th>Label</th><th>Printer</th><th>Labels</th><th>First</th><th>Last</th><th></th></tr></thead><tbody>${rows.map(([h, i]) => `<tr><td>${esc(h.time)}</td><td title="${esc(h.file)}">${esc(h.label)}${h.reprint ? ' (reprint)' : ''}</td><td>${esc(h.printer)}</td><td>${h.count}</td><td title="${esc(keyValues(h.first))}">${esc(keyValues(h.first))}</td><td title="${esc(keyValues(h.last))}">${esc(keyValues(h.last))}</td><td>${h.job ? `<button type="button" class="small" data-again="${i}">Reprint…</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+    : `<p class="hint" style="padding:6px">${history.length ? 'Nothing found.' : 'Nothing printed yet.'}</p>`;
+}
+export async function openHistory() {
+  try { history = await call('print_history'); } catch (e) { history = []; status(why(e), true); }
+  $('#histfind').value = '';
+  $('#histerr').textContent = '';
+  renderHistory();
+  $('#histdlg').showModal();
+}
+$('#histfind').addEventListener('input', renderHistory);
+$('#histlist').addEventListener('click', async (e) => {
+  const i = e.target.dataset.again;
+  if (i === undefined) return;
+  try {
+    const run = await call('load_job', { id: history[i].job });
+    $('#histdlg').close();
+    openPrint({ run, id: history[i].job });
+    if (state.printers.some((p) => p.name === history[i].printer)) $('#pprinter').value = history[i].printer;
+    updatePrintPreview();
+  } catch (err) { $('#histerr').textContent = why(err); }
+});
+$('#histcsv').onclick = () => {
+  // A leading = + - @ would run as a formula in a spreadsheet.
+  const q = (s) => `"${String(s ?? '').replace(/^(?=[=+@]|-\D)/, "'").replace(/"/g, '""')}"`;
+  const vars = [...new Set(history.flatMap((h) => Object.keys(h.first || {})))];
+  const csv = [['time', 'label', 'file', 'printer', 'count', 'reprint', ...vars.map((v) => 'first ' + v), ...vars.map((v) => 'last ' + v)].map(q).join(',')]
+    .concat(history.map((h) => [h.time, h.label, h.file, h.printer, h.count, h.reprint ? 'yes' : '', ...vars.map((v) => h.first?.[v]), ...vars.map((v) => h.last?.[v])].map(q).join(','))).join('\r\n');
+  exportText('print-history.csv', 'csv', csv, 'text/csv');
+};

@@ -5,8 +5,10 @@
 //! PostgreSQL, MySQL/MariaDB, Microsoft SQL Server, ODBC (Windows; covers
 //! Access and any installed ODBC driver) and Odoo (JSON-RPC with API key).
 
+pub mod app;
 pub mod odoo;
 mod sql;
+pub mod watch;
 
 use labelforge_core::DataSource;
 use serde::{Deserialize, Serialize};

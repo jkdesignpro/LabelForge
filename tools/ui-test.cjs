@@ -1,0 +1,436 @@
+// Drives the user interface in a real browser against the dev server and
+// checks the results. Needs Playwright with Chromium.
+//
+//   cargo build -p labelforge-dev && node tools/ui-test.cjs [screenshot folder]
+//
+// Free software under the GNU AGPL v3 or later.
+
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const assert = require('assert');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+
+const repo = path.join(__dirname, '..');
+const shots = process.argv[2];
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lf-ui-'));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const port = 8790 + Math.floor(Math.random() * 100);
+  const server = spawn(path.join(repo, 'target/debug/labelforge-dev'), [], { env: { ...process.env, LABELFORGE_DEV_DIR: path.join(tmp, 'app'), LABELFORGE_DEV_ADDR: `127.0.0.1:${port}` }, stdio: 'ignore' });
+  // A pretend network printer that keeps what it is sent.
+  let printed = '';
+  const printer = net.createServer((s) => s.on('data', (d) => { printed += d.toString('latin1'); })).listen(0, '127.0.0.1');
+  await wait(800);
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
+  const p = await context.newPage();
+  p.setDefaultTimeout(8000);
+  const problems = [];
+  p.on('pageerror', (e) => problems.push(e.stack));
+  p.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  p.on('dialog', (d) => d.accept());
+  let failed = 0;
+  const test = async (name, fn) => {
+    try {
+      await fn();
+      assert.deepStrictEqual(problems, []);
+      console.log('ok    ' + name);
+    } catch (e) {
+      failed++;
+      console.log(`FAIL  ${name}\n      ${String(e.stack).split('\n').slice(0, 6).join('\n      ')}`);
+      await p.screenshot({ path: path.join(tmp, `fail-${failed}.png`) });
+      console.log(`      screenshot: ${path.join(tmp, `fail-${failed}.png`)}`);
+      await p.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
+    }
+    problems.length = 0;
+  };
+  const shot = async (n) => { if (shots) { await wait(250); await p.screenshot({ path: path.join(shots, n + '.png') }); } };
+  // The state of the running page (same module instance).
+  const st = (f, arg) => p.evaluate(async ([f, arg]) => { const { state } = await import('/core.js'); return new Function('s', 'a', `return ${f}`)(state, arg); }, [f, arg]);
+  const settle = () => wait(200);
+  const api = async (cmd, args = {}) => (await fetch(`http://127.0.0.1:${port}/api/${cmd}`, { method: 'POST', body: JSON.stringify(args) })).json();
+  const template = async (name) => { await p.click('[data-act=new]'); await p.click(`#tplgrid button:has-text("${name}")`); await p.waitForSelector('#startdlg', { state: 'hidden' }); await settle(); };
+  const drag = async (from, by, opt = {}) => {
+    await p.mouse.move(from.x, from.y);
+    if (opt.key) await p.keyboard.down(opt.key);
+    await p.mouse.down();
+    await p.mouse.move(from.x + by.x / 2, from.y + by.y / 2);
+    await p.mouse.move(from.x + by.x, from.y + by.y, { steps: 4 });
+    await p.mouse.up();
+    if (opt.key) await p.keyboard.up(opt.key);
+    await settle();
+  };
+  const middle = async (sel) => { const b = await p.locator(sel).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+  const blank = () => template('Blank label');
+  const pxPerMm = async () => (await p.locator('#paper').boundingBox()).width / (await st('s.label.width_mm'));
+
+  await p.goto(`http://127.0.0.1:${port}/`);
+  await settle();
+
+  await test('templates open and none has a problem', async () => {
+    await p.click('[data-act=new]');
+    const names = await p.$$eval('#tplgrid button b', (l) => l.map((x) => x.textContent));
+    assert(names.length >= 15, `${names.length} templates`);
+    await wait(1500);
+    assert.equal(await p.locator('#tplgrid .thumb svg').count(), names.length);
+    await shot('templates');
+    await p.click('#startdlg menu button[value=cancel]');
+    const bad = [];
+    for (const n of names) {
+      await template(n);
+      const r = await st('[...s.errors, ...s.warnings.filter((w) => !/quarter turn/.test(w))]');
+      if (r.length) bad.push([n, r]);
+    }
+    assert.deepStrictEqual(bad, []);
+  });
+
+  await test('every shape and symbol button adds an object', async () => {
+    await blank();
+    for (const t of ['text', 'barcode', 'qr', 'datamatrix', 'rect', 'ellipse', 'line', 'cut']) await p.click(`[data-add=${t}]`);
+    await p.selectOption('#addshape', 'star');
+    await settle();
+    assert.deepStrictEqual(await st('s.label.objects.map((o) => o.kind.type)'), ['text', 'barcode', 'barcode', 'barcode', 'rect', 'ellipse', 'line', 'rect', 'path']);
+    assert.deepStrictEqual(await st('s.errors'), []);
+  });
+
+  await test('move snaps to the grid and to other objects, undo restores', async () => {
+    await blank();
+    await p.click('[data-add=rect]'); // 30 x 15 at 5,5
+    const k = await pxPerMm();
+    await p.uncheck('#guides');
+    await drag(await middle('.hit.on'), { x: 10.2 * k, y: 7.3 * k });
+    assert.deepStrictEqual(await st('[s.label.objects[0].x_mm, s.label.objects[0].y_mm]'), [15, 12.5]);
+    await p.check('#guides');
+    // Within reach of the label's middle: 50 - 15 = 35.
+    await drag(await middle('.hit.on'), { x: 20.3 * k, y: 0 });
+    assert.equal(await st('s.label.objects[0].x_mm'), 35);
+    await p.keyboard.press('Control+z');
+    await p.keyboard.press('Control+z');
+    assert.deepStrictEqual(await st('[s.label.objects[0].x_mm, s.label.objects[0].y_mm]'), [5, 5]);
+    await p.keyboard.press('Control+y');
+    assert.equal(await st('s.label.objects[0].x_mm'), 15);
+  });
+
+  await test('handles resize from every side and turn', async () => {
+    await blank();
+    await p.click('[data-add=rect]');
+    const k = await pxPerMm();
+    await p.uncheck('#guides');
+    await drag(await middle('.grip.nw'), { x: -2 * k, y: -3 * k });
+    assert.deepStrictEqual(await st('(({x_mm, y_mm, w_mm, h_mm}) => [x_mm, y_mm, w_mm, h_mm])(s.label.objects[0])'), [3, 2, 32, 18]);
+    await drag(await middle('.grip.e'), { x: 5 * k, y: 4 * k });
+    assert.deepStrictEqual(await st('(({x_mm, y_mm, w_mm, h_mm}) => [x_mm, y_mm, w_mm, h_mm])(s.label.objects[0])'), [3, 2, 37, 18]);
+    const c = await middle('.hit.on'), s = await middle('.spin');
+    await drag(s, { x: c.x + 60 - s.x, y: c.y - s.y });
+    assert.equal(await st('s.label.objects[0].rotation'), 90);
+    // Resizing a turned object keeps the other side in place.
+    await drag(await middle('.grip.e'), { x: 0, y: 3 * k });
+    const o = await st('s.label.objects[0]');
+    assert.equal(o.w_mm, 40);
+    assert(Math.abs(o.y_mm + o.h_mm / 2 - o.w_mm / 2 - (11 - 18.5)) < 0.02, JSON.stringify(o));
+    await p.check('#guides');
+  });
+
+  await test('double-click edits text in place', async () => {
+    await blank();
+    await p.click('[data-add=text]');
+    await settle();
+    const c = await middle('.hit.on');
+    await p.mouse.dblclick(c.x, c.y);
+    await p.keyboard.type('Hello 42');
+    await p.keyboard.press('Control+Enter');
+    await settle();
+    assert.equal(await st('s.label.objects[0].kind.text'), 'Hello 42');
+    assert.equal(await p.inputValue('#props [data-k="kind.text"]'), 'Hello 42');
+    await p.locator('.hit').dblclick();
+    await p.keyboard.type('no');
+    await p.keyboard.press('Escape');
+    assert.equal(await st('s.label.objects[0].kind.text'), 'Hello 42');
+  });
+
+  await test('copy and paste between labels brings the variables along', async () => {
+    await template('Asset tag');
+    await p.keyboard.press('Control+a');
+    await p.keyboard.press('Control+c');
+    await blank();
+    await p.locator('#stage').click({ position: { x: 5, y: 5 } });
+    await p.keyboard.press('Control+v');
+    await wait(300);
+    assert.equal(await st('s.label.objects.length'), 4);
+    assert.deepStrictEqual(await st('s.label.variables.map((v) => v.name).sort()'), ['asset', 'owner']);
+    await p.keyboard.press('Control+v');
+    await wait(300);
+    assert.equal(await st('new Set(s.label.objects.map((o) => o.id)).size'), 8);
+    // Plain text from another program becomes a text object.
+    await p.evaluate(() => navigator.clipboard.writeText('From Excel'));
+    await p.keyboard.press('Control+v');
+    await wait(300);
+    assert.equal(await st('s.label.objects.at(-1).kind.text'), 'From Excel');
+    await p.keyboard.press('Control+x');
+    await settle();
+    assert.equal(await st('s.label.objects.length'), 8);
+  });
+
+  await test('layers hide, lock and reorder', async () => {
+    await blank();
+    await p.click('[data-add=rect]');
+    await p.click('#addlayer');
+    await p.click('[data-add=text]');
+    await settle();
+    assert.equal(await st('s.label.objects[0].layer'), 'Layer 1');
+    await p.click('#layers [data-y=locked]');
+    await p.click('#objlist li:last-child');
+    assert.equal(await p.locator('.grip').count(), 0);
+    await p.keyboard.press('Delete');
+    assert.equal(await st('s.label.objects.length'), 2);
+    await p.click('#layers [data-y=visible]');
+    await settle();
+    assert.equal(await p.locator('.hit').count(), 1);
+    await p.click('#layers [data-y=visible]');
+    await p.fill('#layers [data-y=name]', 'Frame');
+    await p.press('#layers [data-y=name]', 'Tab');
+    assert.equal(await st('s.label.objects[0].layer'), 'Frame');
+    await p.dragAndDrop('#objlist li:last-child span', '#objlist li:first-child', { targetPosition: { x: 20, y: 2 } });
+    await settle();
+    assert.deepStrictEqual(await st('s.label.objects.map((o) => o.kind.type)'), ['text', 'rect']);
+  });
+
+  await test('symbols: search, icon library, colour, own folder', async () => {
+    fs.mkdirSync(path.join(tmp, 'logos/Customers'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'logos/Customers/Acme.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><style>.a{fill:#123456}</style><rect class="a" width="10" height="5"/><circle cx="5" cy="2" r="1" style="fill:#fff"/></svg>');
+    await blank();
+    await p.click('[data-act=settings]');
+    await p.fill('[data-s=symbol_dirs]', path.join(tmp, 'logos'));
+    await p.click('#setsave');
+    await p.waitForSelector('#seterr.ok');
+    await shot('settings');
+    await p.click('#setdlg menu button[value=cancel]');
+    await p.click('[data-add=symbol]');
+    await wait(400);
+    await shot('symbols');
+    await p.fill('#symfind', 'forklift');
+    await p.waitForSelector('#symgrid button:has-text("forklift")');
+    await p.selectOption('#symcolour', '#c8102e');
+    await p.click('#symgrid button:has-text("forklift")');
+    await settle();
+    assert.match(Buffer.from((await st('s.label.objects[0].kind.data_uri')).split(',')[1], 'base64').toString(), /fill="#c8102e"/);
+    await p.click('[data-add=symbol]');
+    await p.selectOption('#symfrom', 'mine');
+    await p.waitForSelector('#symgrid img[src^=data]');
+    assert.match(await p.textContent('#symgrid h4'), /logos \/ Customers/);
+    await p.selectOption('#symcolour', '#1f5fa8');
+    await p.click('#symgrid button:has-text("Acme")');
+    await settle();
+    const own = Buffer.from((await st('s.label.objects[1].kind.data_uri')).split(',')[1], 'base64').toString();
+    assert(own.includes('.a{fill:#1f5fa8}') && own.includes('fill:#fff'), own);
+    assert.equal(await st('s.label.objects[1].h_mm'), 6);
+    assert.deepStrictEqual(await st('s.errors'), []);
+  });
+
+  await test('SMS-R1 labels: ribbons, tape, cut line and outline import', async () => {
+    await blank();
+    await p.selectOption('[data-l=model]', 'sms-r1');
+    await p.selectOption('#tape', 'Yellow');
+    await p.click('[data-add=rect]');
+    await p.selectOption('#props [data-k="kind.stroke"]', { label: 'Red' });
+    await settle();
+    let s = await st('s.sms');
+    assert.deepStrictEqual([s.ribbons, s.cut], [['Red'], false]);
+    fs.writeFileSync(path.join(tmp, 'cut.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><path d="M0 0H40L30 20H0Z"/></svg>');
+    await p.setInputFiles('#svgfile', path.join(tmp, 'cut.svg'));
+    await wait(400);
+    const o = await st('s.label.objects[1]');
+    assert.deepStrictEqual([o.kind.cut, o.w_mm, o.h_mm], [true, 40, 20]);
+    s = await st('s.sms');
+    assert.deepStrictEqual([s.cut, s.errors], [true, []]);
+    assert.equal(await st('s.label.dpi'), 300);
+    await shot('sms-r1');
+    await p.fill('[data-l=width_mm]', '150');
+    await p.fill('[data-l=height_mm]', '120');
+    await p.press('[data-l=height_mm]', 'Tab');
+    await settle();
+    assert.match(await p.textContent('#checks .bad'), /103 mm across/);
+  });
+
+  await test('printers: set up, status, test label, driver and shared types', async () => {
+    await p.click('[data-act=printers]');
+    await p.fill('[data-p2=name]', 'Shop Godex');
+    await p.selectOption('#prntype', 'ezpl');
+    await p.fill('[data-p2=host]', '127.0.0.1');
+    await p.fill('[data-p2=port]', String(printer.address().port));
+    await p.selectOption('[data-p2=dpi]', '600');
+    await p.click('#prnsave');
+    await p.waitForSelector('#prnerr:has-text("Saved")');
+    printed = '';
+    await p.click('#prntest');
+    await p.waitForSelector('#prnerr:has-text("Test label sent")');
+    await wait(300);
+    assert(printed.includes('^Q25,') && printed.includes('^W50'), printed.slice(0, 80));
+    await shot('printers');
+    await p.selectOption('#prnpick', '');
+    await p.selectOption('#prntype', 'sms-r1');
+    assert.match(await p.textContent('#prnfields'), /NOT PROVEN on a real SMS-R1/);
+    assert(await p.isDisabled('#prnstatus'));
+    await p.selectOption('#prntype', 'remote');
+    assert.equal(await p.inputValue('[data-p2=port]'), '9180');
+    await p.selectOption('#prntype', 'zpl');
+    assert.equal(await p.inputValue('[data-p2=port]'), '9100');
+    await p.click('#prndlg menu button[value=cancel]');
+  });
+
+  await test('print a range, find it in the history, reprint one label', async () => {
+    await template('Serial number plate');
+    await p.fill('[data-l=name]', 'Plate');
+    await p.press('[data-l=name]', 'Tab');
+    printed = '';
+    await p.click('[data-act=print]');
+    await p.selectOption('#pprinter', 'Shop Godex');
+    await p.fill('#pqty', '5');
+    await p.fill('#pfrom', '2');
+    await p.fill('#pto', '4');
+    await settle();
+    await shot('print');
+    await p.click('#pgo');
+    await p.waitForSelector('#status:has-text("Printed 3 labels")', { timeout: 8000 });
+    await wait(300);
+    assert.equal(printed.match(/\^L[\r\n]/g).length, 3);
+    const next = await st('s.counters.serial');
+    assert.equal(next, 6);
+    await p.click('[data-act=history]');
+    await p.fill('#histfind', 'plate');
+    assert.equal(await p.locator('#histlist tbody tr').count(), 1);
+    await shot('history');
+    await p.click('[data-again]');
+    await p.fill('#pfrom', '3');
+    await p.fill('#pto', '3');
+    await wait(400);
+    assert.match(await p.textContent('#pdata'), /Printed before: 5 labels/);
+    printed = '';
+    await p.click('#pgo');
+    await p.waitForSelector('#status:has-text("Printed 1 label ")', { timeout: 8000 });
+    const h = await api('print_history');
+    assert.equal(h[0].reprint, true);
+    assert.match(h[0].first.sn, /-0003$/);
+    assert.equal((await api('peek_counters', { label: await st('s.label') })).serial, 6, 'a reprint takes no new numbers');
+  });
+
+  await test('system dialog prints with cut lines and is logged', async () => {
+    await template('First aid sign');
+    await p.evaluate(() => { window.print = () => { window.printedPages = document.querySelector('#printroot').innerHTML; }; });
+    await p.click('[data-act=print]');
+    await p.selectOption('#pprinter', '');
+    await settle();
+    assert(await p.isChecked('#pcut'));
+    await p.click('#pgo');
+    await p.waitForSelector('#status:has-text("Sent 1 label")');
+    assert.match(await p.evaluate(() => window.printedPages), /#ff00ff/i);
+    assert.equal((await api('print_history'))[0].printer, 'System print dialog');
+  });
+
+  await test('data source: load, step through and print records', async () => {
+    fs.writeFileSync(path.join(tmp, 'parts.csv'), 'part,name,qty\nP-1,Bolt,2\nP-2,Nut,1\nP-3,Washer,0\n');
+    await blank();
+    await p.click('#datasetup');
+    await p.selectOption('[data-d=kind]', 'csv');
+    await p.fill('[data-d=path]', path.join(tmp, 'parts.csv'));
+    await p.press('[data-d=path]', 'Tab');
+    await p.click('#dataload');
+    await p.waitForSelector('#datapreview tbody tr');
+    await p.selectOption('[data-d=quantity_column]', 'qty');
+    await p.click('#datadlg menu button[value=cancel]');
+    await p.click('[data-add=text]');
+    await p.click('#addvar');
+    await p.selectOption('#vars [data-v=source]', 'field');
+    await p.selectOption('#vars [data-v=column]', 'name');
+    await p.fill('#props [data-k="kind.text"]', '{var1}');
+    await settle();
+    await p.click('#dpnext');
+    await settle();
+    assert.equal(await st('s.values.var1'), 'Nut');
+    await p.click('[data-act=print]');
+    await settle();
+    assert.match(await p.textContent('#pdata'), /2 records .* 3 labels/);
+    await p.click('#printdlg menu button[value=cancel]');
+  });
+
+  await test('print station: scan a record, print, ready for the next', async () => {
+    const label = await st('s.label');
+    label.name = 'Part by scan';
+    await api('write_label', { path: path.join(tmp, 'labels/Stores/Part by scan.lfl'), label });
+    const s = await api('get_settings');
+    await api('save_settings', { settings: { ...s, labels_dir: path.join(tmp, 'labels') } });
+    await p.click('[data-act=station]');
+    await p.click('#stlist button:has-text("Part by scan")');
+    await p.waitForSelector('#stscan');
+    assert(await p.isDisabled('#stgo'));
+    await p.selectOption('#stprinter', 'Shop Godex');
+    await p.fill('#stscan', 'p-1');
+    await p.press('#stscan', 'Enter');
+    await settle();
+    await shot('station');
+    assert(await p.isEnabled('#stgo'));
+    printed = '';
+    await p.click('#stgo');
+    await p.waitForSelector('#stmsg.ok:has-text("Printed 2 labels on Shop Godex")', { timeout: 8000 });
+    assert.equal(await p.inputValue('#stscan'), '');
+    assert(await p.isDisabled('#stgo'));
+    await p.fill('#stscan', 'nothing');
+    await p.press('#stscan', 'Enter');
+    assert.match(await p.textContent('#stmsg.err'), /Nothing found/);
+    await p.click('#stexit');
+  });
+
+  await test('variables: counter restart, remembered answers, input rules', async () => {
+    await blank();
+    await p.click('[data-add=text]');
+    await p.click('#addvar');
+    await p.selectOption('#vars [data-v=source]', 'global');
+    await p.selectOption('#vars [data-v=reset]', 'month');
+    assert.equal(await st('s.label.variables[0].reset'), 'month');
+    await p.selectOption('#vars [data-v=source]', 'prompt');
+    await p.click('#vars details.rules summary');
+    await p.check('#vars [data-r=remember]');
+    await p.fill('#props [data-k="kind.text"]', '{var1}');
+    await settle();
+    await p.click('[data-act=print]');
+    await p.selectOption('#pprinter', 'Shop Godex');
+    await p.fill('[data-p=var1]', 'Jo');
+    await settle();
+    await p.click('#pgo');
+    await p.waitForSelector('#status:has-text("Printed 1 label ")', { timeout: 8000 });
+    await p.click('[data-act=print]');
+    assert.equal(await p.inputValue('[data-p=var1]'), 'Jo');
+    await p.click('#printdlg menu button[value=cancel]');
+  });
+
+  await test('exports: PNG, PDF, SVG and saving', async () => {
+    for (const [f, head] of [['png', '\x89PNG'], ['pdf', '%PDF'], ['svg', '<svg'], ['svgcut', '<svg']]) {
+      const [d] = await Promise.all([p.waitForEvent('download'), p.selectOption('#exportfmt', f)]);
+      assert(fs.readFileSync(await d.path()).toString('latin1').startsWith(head), f);
+    }
+    const [d] = await Promise.all([p.waitForEvent('download'), p.keyboard.press('Control+s')]);
+    assert.equal(JSON.parse(fs.readFileSync(await d.path())).schema, 1);
+    assert.equal(await st('s.dirty'), false);
+  });
+
+  await test('unsaved work comes back after a crash', async () => {
+    await p.click('[data-add=rect]');
+    await p.fill('[data-l=name]', 'Half done');
+    await p.press('[data-l=name]', 'Tab');
+    await wait(1900);
+    await p.reload();
+    await wait(600);
+    assert.deepStrictEqual(await st('[s.label.name, s.dirty]'), ['Half done', true]);
+  });
+
+  await browser.close();
+  printer.close();
+  server.kill();
+  if (!failed) fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(failed ? `${failed} failed` : 'All passed');
+  process.exit(failed ? 1 : 0);
+})();

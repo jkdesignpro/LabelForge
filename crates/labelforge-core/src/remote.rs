@@ -1,0 +1,341 @@
+//! Sharing printers between computers, and printing from other software.
+//!
+//! One LabelForge can offer its printers on the network. Another LabelForge
+//! prints on them as if they were its own (for example a Mac printing on an
+//! SMS-R1 whose driver only exists for Windows), and any program can ask it
+//! to print a label with a small HTTP request. Off by default; every request
+//! needs the access key.
+//!
+//! The connection is plain HTTP: for a trusted shop network, not the internet.
+
+use crate::api::{self, DirectRequest, PrintRecord, RunRecord, RunRequest};
+use crate::printer::Printer;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Port LabelForge shares its printers on, unless changed.
+pub const PORT: u16 = 9180;
+const MAX_BODY: usize = 64 * 1024 * 1024;
+
+/// What this computer offers to other computers and programs.
+#[derive(Clone, Default)]
+pub struct Offer {
+    pub key: String,
+    pub printers: Vec<Printer>,
+    pub history_dir: PathBuf,
+    pub counter_dir: PathBuf,
+    /// Folder with the labels that programs may print by name.
+    pub labels_dir: Option<PathBuf>,
+}
+
+/// A request to print a label file by name.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Ticket {
+    /// Name of a label in the labels folder, with or without its sub-folder.
+    pub label: String,
+    /// Name of a printer set up here; may be left out if there is only one.
+    pub printer: String,
+    /// Labels to print when there are no records (0 = 1).
+    pub quantity: u32,
+    /// Values for the label's prompts and variables.
+    pub values: HashMap<String, String>,
+    /// Data records, each printed `copies` times.
+    pub records: Vec<RunRecord>,
+}
+
+fn find_printer<'a>(offer: &'a Offer, name: &str) -> Result<&'a Printer, String> {
+    let mut local = offer.printers.iter().filter(|p| p.connection != "remote");
+    if name.trim().is_empty() {
+        return match (local.next(), local.next()) {
+            (Some(p), None) => Ok(p),
+            (None, _) => Err("No printer is set up on this computer".into()),
+            _ => Err("Say which printer to use".into()),
+        };
+    }
+    local.find(|p| p.name.eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("There is no printer called '{}' here", name.trim()))
+}
+
+/// Only one job at a time, so jobs from two places do not mix.
+static PRINTING: Mutex<()> = Mutex::new(());
+
+/// Print a label file by name.
+pub fn print_ticket(offer: &Offer, t: &Ticket) -> Result<PrintRecord, String> {
+    let dir = offer.labels_dir.as_ref().ok_or("No labels folder is set in Settings")?;
+    let want = t.label.trim().trim_end_matches(".lfl");
+    if want.is_empty() {
+        return Err("Say which label to print".into());
+    }
+    let full = |i: &crate::library::Item| if i.group.is_empty() { i.name.clone() } else { format!("{}/{}", i.group, i.name) };
+    let items = crate::library::labels(dir)?;
+    let hits: Vec<_> = items.iter().filter(|i| full(i).eq_ignore_ascii_case(want)).collect();
+    let hits = if hits.is_empty() { items.iter().filter(|i| i.name.eq_ignore_ascii_case(want)).collect() } else { hits };
+    let item = match hits[..] {
+        [i] => i,
+        [] => return Err(format!("There is no label called '{want}' in the labels folder")),
+        _ => return Err(format!("Several labels are called '{want}'. Add the folder, for example '{}'", full(hits[0]))),
+    };
+    let printer = find_printer(offer, &t.printer)?.clone();
+    let label = crate::library::read_label(std::path::Path::new(&item.path))?;
+    let mut run = RunRequest { label, inputs: t.values.clone(), quantity: t.quantity.max(1), records: t.records.clone(), ..Default::default() };
+    let total = api::run_total(&run);
+    if total == 0 || total > api::MAX_RUN {
+        return Err(format!("A print run must have between 1 and {} labels", api::MAX_RUN));
+    }
+    // Find mistakes in the data before counter numbers are used up.
+    run.counters = api::peek_counters(&offer.counter_dir, &run.label)?;
+    api::render_run(&run)?;
+    let _one = PRINTING.lock().unwrap_or_else(|e| e.into_inner());
+    run.counters = api::reserve_counters(&offer.counter_dir, &run.label, total as u32)?;
+    api::print_and_log(&offer.history_dir, &DirectRequest { run, printer }, &item.path, "")
+}
+
+// ---------- server ----------
+
+/// A running share; stops when dropped.
+pub struct Server {
+    stop: Arc<AtomicBool>,
+    pub port: u16,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Wake the accept call.
+        let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_millis(300));
+    }
+}
+
+/// Start sharing. `offer` is asked again for every request, so changed
+/// settings apply at once.
+pub fn serve(addr: &str, offer: impl Fn() -> Offer + Send + Sync + 'static) -> Result<Server, String> {
+    let l = TcpListener::bind(addr).map_err(|e| format!("Cannot share printers on {addr}: {e}"))?;
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stopped, offer) = (stop.clone(), Arc::new(offer));
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            if stopped.load(Ordering::Relaxed) {
+                break;
+            }
+            let (Ok(s), offer) = (s, offer.clone()) else { continue };
+            std::thread::spawn(move || {
+                let _ = answer(s, &*offer);
+            });
+        }
+    });
+    Ok(Server { stop, port })
+}
+
+fn answer(mut s: TcpStream, offer: &dyn Fn() -> Offer) -> std::io::Result<()> {
+    s.set_read_timeout(Some(Duration::from_secs(30)))?;
+    s.set_write_timeout(Some(Duration::from_secs(30)))?;
+    let mut r = BufReader::new(s.try_clone()?);
+    let (status, body) = match read_request(&mut r, offer) {
+        Ok(v) => ("200 OK", v),
+        Err((status, e)) => (status, json!({ "error": e })),
+    };
+    let body = body.to_string();
+    write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+    s.flush()
+}
+
+type Refusal = (&'static str, String);
+
+fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Value, Refusal> {
+    let bad = |e: &str| ("400 Bad Request", e.to_string());
+    let mut head = r.take(32 * 1024);
+    let mut line = String::new();
+    head.read_line(&mut line).map_err(|e| bad(&e.to_string()))?;
+    let mut parts = line.split_whitespace();
+    let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").split('?').next().unwrap_or("").to_string());
+    let (mut len, mut key) = (0usize, String::new());
+    loop {
+        let mut h = String::new();
+        if head.read_line(&mut h).map_err(|e| bad(&e.to_string()))? == 0 {
+            return Err(bad("Incomplete request"));
+        }
+        if h.trim().is_empty() {
+            break;
+        }
+        if let Some((name, v)) = h.split_once(':') {
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-length" => len = v.trim().parse().map_err(|_| bad("Bad length"))?,
+                "authorization" => key = v.trim().strip_prefix("Bearer ").unwrap_or("").trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    let offer = offer();
+    // The key comes first: nothing else is answered, or read, without it.
+    if offer.key.is_empty() || !same(&key, &offer.key) {
+        // Slows down guessing.
+        std::thread::sleep(Duration::from_millis(500));
+        return Err(("401 Unauthorized", "Wrong or missing access key".into()));
+    }
+    if len > MAX_BODY {
+        return Err(("413 Content Too Large", "The print job is too large to send".into()));
+    }
+    let mut body = Vec::new();
+    r.take(len as u64).read_to_end(&mut body).map_err(|e| bad(&e.to_string()))?;
+    if body.len() != len {
+        return Err(bad("Incomplete request"));
+    }
+    let out = |v| serde_json::to_value(v).map_err(|e| ("500 Internal Server Error", e.to_string()));
+    let failed = |e: String| ("422 Unprocessable Content", e);
+    match (method.as_str(), path.as_str()) {
+        ("GET", "/api/status") => Ok(json!({ "app": "LabelForge", "version": env!("CARGO_PKG_VERSION") })),
+        ("GET", "/api/printers") => Ok(offer.printers.iter().filter(|p| p.connection != "remote").map(|p| json!({ "name": p.name, "dpi": p.dpi, "model": p.model, "language": p.language })).collect()),
+        ("GET", "/api/labels") => {
+            let items = offer.labels_dir.as_ref().map(|d| crate::library::labels(d)).transpose().map_err(failed)?.unwrap_or_default();
+            Ok(items.iter().map(|i| json!({ "name": i.name, "folder": i.group })).collect())
+        }
+        ("POST", "/api/print") => {
+            let t: Ticket = serde_json::from_slice(&body).map_err(|e| bad(&format!("Not a print request: {e}")))?;
+            out(print_ticket(&offer, &t).map_err(failed)?)
+        }
+        ("POST", "/api/run") => {
+            let j: SharedRun = serde_json::from_slice(&body).map_err(|e| bad(&format!("Not a print run: {e}")))?;
+            let printer = find_printer(&offer, &j.printer).map_err(failed)?.clone();
+            // Pictures on disk belong to the computer that asked; it sends them inside the run.
+            if j.run.label.objects.iter().any(|o| matches!(&o.kind, crate::Kind::Image { path, .. } if !path.is_empty())) {
+                return Err(failed("Labels with picture files cannot be printed on a shared printer yet".into()));
+            }
+            let _one = PRINTING.lock().unwrap_or_else(|e| e.into_inner());
+            out(api::print_and_log(&offer.history_dir, &DirectRequest { run: j.run, printer }, "", "").map_err(failed)?)
+        }
+        _ => Err(("404 Not Found", "Unknown request".into())),
+    }
+}
+
+/// Compare without giving away how much of the key was right.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// A new access key.
+pub fn new_key() -> Result<String, String> {
+    let mut b = [0u8; 20];
+    getrandom::fill(&mut b).map_err(|e| format!("No random numbers: {e}"))?;
+    // Letters and digits that are not mistaken for each other.
+    const SET: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz23456789A";
+    let s: String = b.iter().map(|v| SET[(v % 32) as usize] as char).collect();
+    Ok(s.as_bytes().chunks(5).map(|c| std::str::from_utf8(c).unwrap()).collect::<Vec<_>>().join("-"))
+}
+
+// ---------- client ----------
+
+#[derive(Serialize, Deserialize)]
+struct SharedRun {
+    printer: String,
+    run: RunRequest,
+}
+
+/// Ask another LabelForge. `p` holds its address and access key.
+pub fn request(p: &Printer, method: &str, path: &str, body: Option<&[u8]>) -> Result<Value, String> {
+    let port = if p.port == 0 { PORT } else { p.port };
+    let who = format!("LabelForge on {}:{port}", p.host.trim());
+    let mut s = crate::printer::connect(&p.host, port, Duration::from_secs(5)).map_err(|_| format!("Cannot reach {who}. Check that it is running and shares its printers."))?;
+    // Long runs take a while to print on the other side.
+    s.set_read_timeout(Some(Duration::from_secs(600))).ok();
+    s.set_write_timeout(Some(Duration::from_secs(60))).ok();
+    let body = body.unwrap_or(&[]);
+    let head = format!("{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", p.host.trim(), p.key.trim(), body.len());
+    if head.matches("\r\n").count() != 7 {
+        return Err("The address or access key has a line break in it".into());
+    }
+    // A refusal can arrive before everything is sent, so read the answer anyway.
+    let sent = s.write_all(head.as_bytes()).and_then(|_| s.write_all(body)).and_then(|_| s.flush());
+    let mut reply = Vec::new();
+    let got = s.take(MAX_BODY as u64).read_to_end(&mut reply);
+    let text = String::from_utf8_lossy(&reply);
+    let Some((top, json)) = text.split_once("\r\n\r\n") else {
+        return Err(format!("{who} did not answer: {}", sent.err().or(got.err()).map_or("connection closed".into(), |e| e.to_string())));
+    };
+    let v: Value = serde_json::from_str(json).map_err(|_| format!("{who} gave an answer LabelForge does not understand"))?;
+    if top.split_whitespace().nth(1) == Some("200") {
+        Ok(v)
+    } else {
+        Err(format!("{who}: {}", v["error"].as_str().unwrap_or("refused")))
+    }
+}
+
+/// Names of the printers another LabelForge shares.
+pub fn printers(p: &Printer) -> Result<Vec<Value>, String> {
+    serde_json::from_value(request(p, "GET", "/api/printers", None)?).map_err(|e| e.to_string())
+}
+
+/// Print a run on another LabelForge's printer (named in `queue`).
+pub fn print(req: &DirectRequest) -> Result<PrintRecord, String> {
+    let body = serde_json::to_vec(&SharedRun { printer: req.printer.queue.clone(), run: req.run.clone() }).map_err(|e| e.to_string())?;
+    let rec: PrintRecord = serde_json::from_value(request(&req.printer, "POST", "/api/run", Some(&body))?).map_err(|e| e.to_string())?;
+    // The stored run and file name belong to the other computer.
+    Ok(PrintRecord { printer: req.printer.name.clone(), job: String::new(), file: String::new(), ..rec })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_printers_and_prints_tickets() {
+        let dir = std::env::temp_dir().join(format!("lf-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("labels/Stores")).unwrap();
+        let mut label = crate::Label::from_json(include_str!("../../../examples/part-tag.lfl")).unwrap();
+        label.variables.push(crate::Variable { name: "bin".into(), source: crate::VarSource::Global { counter: "bin".into(), pattern: "B{SEQ:000}".into(), step: 1, reset: String::new() } });
+        std::fs::write(dir.join("labels/Stores/Part tag.lfl"), label.to_json()).unwrap();
+
+        // The printer behind the sharing computer.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let raw = Printer { name: "Godex".into(), host: "127.0.0.1".into(), port: l.local_addr().unwrap().port(), dpi: 203, ..Default::default() };
+        let printed = std::thread::spawn(move || {
+            (0..2).map(|_| { let mut v = String::new(); l.accept().unwrap().0.read_to_string(&mut v).unwrap(); v }).collect::<Vec<_>>()
+        });
+        let key = new_key().unwrap();
+        assert_eq!((key.len(), key == new_key().unwrap()), (23, false));
+        let hop = Printer { name: "Elsewhere".into(), connection: "remote".into(), ..Default::default() };
+        let offer = Offer { key: key.clone(), printers: vec![raw, hop], history_dir: dir.join("there"), counter_dir: dir.join("counters"), labels_dir: Some(dir.join("labels")) };
+        let server = serve("127.0.0.1:0", move || offer.clone()).unwrap();
+
+        let far = Printer { name: "Godex (shop)".into(), connection: "remote".into(), host: "127.0.0.1".into(), port: server.port, queue: "Godex".into(), key, ..Default::default() };
+        let names: Vec<_> = printers(&far).unwrap().iter().map(|p| p["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["Godex"], "printers of a third computer are not passed on");
+        for wrong in ["", "nope"] {
+            assert!(printers(&Printer { key: wrong.into(), ..far.clone() }).unwrap_err().contains("access key"));
+        }
+
+        // Another LabelForge.
+        let run = RunRequest { label: label.clone(), quantity: 3, counters: [("bin".to_string(), 7)].into(), ..Default::default() };
+        let rec = api::print_and_log(&dir.join("here"), &DirectRequest { run: run.clone(), printer: far.clone() }, "mine.lfl", "").unwrap();
+        assert_eq!((rec.count, rec.printer.as_str(), rec.file.as_str()), (3, "Godex (shop)", "mine.lfl"));
+        assert_eq!(rec.last["bin"], "B009");
+        assert!(api::load_job(&dir.join("here"), &rec.job).is_ok());
+
+        // Another program.
+        let post = |t: Value| request(&far, "POST", "/api/print", Some(t.to_string().as_bytes()));
+        let r = post(json!({ "label": "part tag", "quantity": 2 })).unwrap();
+        assert_eq!((r["count"].as_u64(), r["last"]["bin"].as_str()), (Some(2), Some("B002")));
+        assert_eq!(crate::counters::peek(&dir.join("counters"), "bin").unwrap(), 3);
+        for (t, why) in [(json!({ "label": "../x" }), "no label called"), (json!({ "label": "part tag", "printer": "Elsewhere" }), "no printer called"), (json!([1]), "Not a print request")] {
+            assert!(post(t).unwrap_err().contains(why));
+        }
+        assert!(request(&far, "GET", "/api/nothing", None).is_err());
+        assert_eq!(crate::counters::peek(&dir.join("counters"), "bin").unwrap(), 3, "failed requests use no numbers");
+        let printed = printed.join().unwrap();
+        assert_eq!((printed[0].matches("^XA").count(), printed[1].matches("^XA").count()), (3, 2));
+
+        let port = server.port;
+        drop(server);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(printers(&Printer { port, ..far }).unwrap_err().contains("Cannot reach"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -58,37 +58,79 @@ fn lock(dir: &Path, name: &str) -> Result<Lock, String> {
     }
 }
 
-fn read(dir: &Path, name: &str) -> Result<i64, String> {
+/// The next number and the period (second line, may be missing) it belongs to.
+fn read(dir: &Path, name: &str) -> Result<(i64, String), String> {
     match fs::read_to_string(file(dir, name)) {
-        Ok(s) => s.lines().next().unwrap_or("").trim().parse().map_err(|_| format!("Counter file for '{name}' is damaged")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(1),
+        Ok(s) => {
+            let mut l = s.lines();
+            let v = l.next().unwrap_or("").trim().parse().map_err(|_| format!("Counter file for '{name}' is damaged"))?;
+            Ok((v, l.next().unwrap_or("").trim().to_string()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((1, String::new())),
         Err(e) => Err(format!("Cannot read counter '{name}': {e}")),
     }
 }
 
-fn write_value(dir: &Path, name: &str, v: i64) -> Result<(), String> {
+fn write_value(dir: &Path, name: &str, v: i64, period: &str) -> Result<(), String> {
     // Write to a temp file then rename, so a crash never leaves half a number.
     let tmp = dir.join(format!("{name}.counter.tmp"));
-    fs::write(&tmp, format!("{v}\n")).map_err(|e| format!("Cannot write counter '{name}': {e}"))?;
+    fs::write(&tmp, format!("{v}\n{period}\n")).map_err(|e| format!("Cannot write counter '{name}': {e}"))?;
     fs::rename(&tmp, file(dir, name)).map_err(|e| format!("Cannot write counter '{name}': {e}"))
+}
+
+/// The period a reset rule (`day`, `week`, `month`, `year`) is in at `now`,
+/// e.g. `month 2026-12`. Empty for no reset.
+pub fn period(reset: &str, now: chrono::NaiveDateTime) -> Result<String, String> {
+    Ok(match reset {
+        "" => String::new(),
+        "day" => now.format("day %Y-%m-%d").to_string(),
+        "week" => now.format("week %G-%V").to_string(),
+        "month" => now.format("month %Y-%m").to_string(),
+        "year" => now.format("year %Y").to_string(),
+        r => return Err(format!("Unknown counter reset '{r}' (use day, week, month or year)")),
+    })
+}
+
+/// The next number for `period`. A counter last used in an earlier period of
+/// the same kind starts again at 1. A counter that never had a reset rule, or
+/// had a different one, carries on so numbers are not repeated by surprise.
+fn next_in((value, stored): (i64, String), period: &str) -> i64 {
+    let kind = |p: &str| p.split(' ').next().unwrap_or("").to_string();
+    if !period.is_empty() && stored != period && kind(&stored) == kind(period) {
+        1
+    } else {
+        value
+    }
 }
 
 /// The next number that will be handed out (1 for a new counter).
 pub fn peek(dir: &Path, name: &str) -> Result<i64, String> {
+    peek_in(dir, name, "")
+}
+
+/// [`peek`] for a counter with a reset rule; see [`period`].
+pub fn peek_in(dir: &Path, name: &str, period: &str) -> Result<i64, String> {
     valid(name)?;
-    read(dir, name)
+    Ok(next_in(read(dir, name)?, period))
 }
 
 /// Reserve `amount` numbers and return the first one.
 pub fn reserve(dir: &Path, name: &str, amount: i64) -> Result<i64, String> {
+    reserve_in(dir, name, amount, "")
+}
+
+/// [`reserve`] for a counter with a reset rule; see [`period`].
+pub fn reserve_in(dir: &Path, name: &str, amount: i64, period: &str) -> Result<i64, String> {
     valid(name)?;
     if amount < 1 {
         return Err("Reserve at least one number".into());
     }
     fs::create_dir_all(dir).map_err(|e| format!("Cannot create counter folder {}: {e}", dir.display()))?;
     let _l = lock(dir, name)?;
-    let start = read(dir, name)?;
-    write_value(dir, name, start + amount)?;
+    let old = read(dir, name)?;
+    let keep = if period.is_empty() { old.1.clone() } else { period.to_string() };
+    let start = next_in(old, period);
+    write_value(dir, name, start + amount, &keep)?;
     Ok(start)
 }
 
@@ -97,7 +139,8 @@ pub fn set(dir: &Path, name: &str, next: i64) -> Result<(), String> {
     valid(name)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let _l = lock(dir, name)?;
-    write_value(dir, name, next)
+    let period = read(dir, name).map(|r| r.1).unwrap_or_default();
+    write_value(dir, name, next, &period)
 }
 
 /// All counters in a folder with their next numbers.
@@ -107,7 +150,7 @@ pub fn list(dir: &Path) -> Vec<(String, i64)> {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
             if let Some(name) = n.strip_suffix(".counter") {
-                if let Ok(v) = read(dir, name) {
+                if let Ok((v, _)) = read(dir, name) {
                     out.push((name.to_string(), v));
                 }
             }
@@ -120,6 +163,29 @@ pub fn list(dir: &Path) -> Vec<(String, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resets_with_the_period() {
+        let dir = std::env::temp_dir().join(format!("lf-reset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let at = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(9, 0, 0).unwrap();
+        let month = |y, m, d| period("month", at(y, m, d)).unwrap();
+        assert_eq!(reserve_in(&dir, "s", 5, &month(2026, 12, 1)).unwrap(), 1);
+        assert_eq!(reserve_in(&dir, "s", 5, &month(2026, 12, 31)).unwrap(), 6);
+        assert_eq!(peek_in(&dir, "s", &month(2027, 1, 1)).unwrap(), 1);
+        assert_eq!(reserve_in(&dir, "s", 1, &month(2027, 1, 1)).unwrap(), 1);
+        assert_eq!(reserve_in(&dir, "s", 1, &month(2027, 1, 2)).unwrap(), 2);
+        // Another rule on the same counter must not repeat numbers.
+        assert_eq!(reserve_in(&dir, "s", 1, &period("year", at(2027, 1, 2)).unwrap()).unwrap(), 3);
+        // A 0.2 counter file (one line) carries on when a rule is added.
+        fs::write(dir.join("old.counter"), "500\n").unwrap();
+        assert_eq!(reserve_in(&dir, "old", 1, &month(2026, 12, 1)).unwrap(), 500);
+        assert_eq!(reserve_in(&dir, "old", 1, &month(2027, 1, 1)).unwrap(), 1);
+        // ISO week belongs to the ISO year.
+        assert_eq!(period("week", at(2027, 1, 1)).unwrap(), "week 2026-53");
+        assert!(period("hour", at(2027, 1, 1)).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reserve_is_unique_across_threads() {

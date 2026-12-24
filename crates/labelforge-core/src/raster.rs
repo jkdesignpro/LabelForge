@@ -14,7 +14,7 @@ fn options() -> usvg::Options<'static> {
     o
 }
 
-fn tree(svg: &str) -> Result<usvg::Tree, String> {
+pub(crate) fn tree(svg: &str) -> Result<usvg::Tree, String> {
     usvg::Tree::from_str(svg, &options()).map_err(|e| format!("Cannot read label SVG: {e}"))
 }
 

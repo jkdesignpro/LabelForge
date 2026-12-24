@@ -9,6 +9,13 @@ export const ROLLS = [
   ['57 x 32 mm', 57, 32], ['50 x 25 mm', 50, 25], ['40 x 20 mm', 40, 20], ['38 x 25 mm', 38, 25], ['25 x 12 mm', 25, 12],
 ];
 
+// Rebo SMS-R1: 103 mm wide tape, labels up to 2500 mm long (Rebo's manual).
+export const SMS_R1 = [
+  ['103 x 50 mm', 103, 50], ['103 x 103 mm', 103, 103], ['103 x 150 mm', 103, 150], ['103 x 210 mm', 103, 210], ['103 x 300 mm', 103, 300],
+  ['103 x 500 mm', 103, 500], ['103 x 1000 mm', 103, 1000],
+  ['Round sign, 100 mm', 100, 100], ['Pipe marker 103 x 260 mm', 103, 260], ['Machine plate 80 x 50 mm', 80, 50], ['Asset tag 50 x 25 mm', 50, 25],
+];
+
 const A4 = [210, 297], LETTER = [215.9, 279.4];
 // [name, page, label w, label h, columns, rows, left, top, pitch x, pitch y]
 const SHEETS_RAW = [

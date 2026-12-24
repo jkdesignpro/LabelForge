@@ -22,6 +22,9 @@ pub struct Label {
     pub dpi: u32,
     pub objects: Vec<Object>,
     pub variables: Vec<Variable>,
+    /// Named layers; an object names the one it is on. Drawing order stays
+    /// the order of `objects`.
+    pub layers: Vec<Layer>,
     /// Where `Field` variables get their values when printing a batch.
     pub data_source: Option<DataSource>,
     /// Sheet stock (several labels per page, e.g. A4 sheets for office
@@ -30,6 +33,11 @@ pub struct Label {
     /// RFID labels: the EPC to write, as hex digits; may use variables, e.g.
     /// `{epc}`. Empty = not an RFID label. ZPL printers only, NOT PROVEN.
     pub rfid_epc: String,
+    /// Machine with its own rules that the label is made for: `sms-r1` (Rebo
+    /// print-and-cut) or empty.
+    pub model: String,
+    /// SMS-R1: name of the tape the label is printed on (preview colour).
+    pub tape: String,
 }
 
 /// A page of labels: `columns` x `rows` labels of the label's size, the first
@@ -99,6 +107,26 @@ pub struct DataSource {
     pub limit: u32,
 }
 
+/// A named set of objects that is shown, printed or locked together.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Layer {
+    pub name: String,
+    /// Shown in the designer.
+    pub visible: bool,
+    /// Included in prints and exports.
+    pub print: bool,
+    pub locked: bool,
+    /// Print the layer only when this formula is true (empty = always).
+    pub condition: String,
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Layer { name: String::new(), visible: true, print: true, locked: false, condition: String::new() }
+    }
+}
+
 impl Default for Label {
     fn default() -> Self {
         Label {
@@ -110,9 +138,12 @@ impl Default for Label {
             dpi: 600,
             objects: Vec::new(),
             variables: Vec::new(),
+            layers: Vec::new(),
             data_source: None,
             sheet: None,
             rfid_epc: String::new(),
+            model: String::new(),
+            tape: String::new(),
         }
     }
 }
@@ -138,6 +169,12 @@ impl Label {
 #[serde(default)]
 pub struct Object {
     pub id: String,
+    /// The user's own name for the object (empty = described by its content).
+    pub name: String,
+    /// Layer the object is on (empty = none).
+    pub layer: String,
+    /// Shown in the designer only, e.g. a picture of pre-printed stock.
+    pub no_print: bool,
     pub x_mm: f64,
     pub y_mm: f64,
     pub w_mm: f64,
@@ -179,6 +216,9 @@ impl Default for Object {
     fn default() -> Self {
         Object {
             id: String::new(),
+            name: String::new(),
+            layer: String::new(),
+            no_print: false,
             x_mm: 5.0,
             y_mm: 5.0,
             w_mm: 30.0,
@@ -201,6 +241,14 @@ pub enum Kind {
     Ellipse(Shape),
     /// A line from the object's top-left corner to its bottom-right corner.
     Line(Shape),
+    /// A shape of its own: outline `d` drawn in a 100 x 100 square that is
+    /// stretched over the object's box.
+    Path {
+        /// SVG path data with absolute M, L, H, V, C, Q and Z only.
+        d: String,
+        #[serde(flatten)]
+        shape: Shape,
+    },
     Barcode(Barcode),
     /// An image. `data_uri` is embedded in the label file. `path` (optional)
     /// is a file path that may use variables, e.g. `P:\photos\{part}.png`:
@@ -244,6 +292,10 @@ pub struct Text {
     /// Line height as a multiple of the font size.
     pub line_spacing: f64,
     pub valign: VAlign,
+    /// Text on a circle that fills the object's box: `top` (reads clockwise
+    /// over the top), `bottom` (reads left to right along the bottom) or
+    /// empty for straight text. For round labels and valve tags.
+    pub curve: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -271,6 +323,7 @@ impl Default for Text {
             rich: false,
             line_spacing: 1.2,
             valign: VAlign::Top,
+            curve: String::new(),
         }
     }
 }
@@ -284,11 +337,14 @@ pub struct Shape {
     pub fill: String,
     /// Corner radius (rectangles only).
     pub radius_mm: f64,
+    /// A cut line for print-and-cut machines: never printed, sent as the
+    /// machine's cut contour. Not for lines, which are not closed.
+    pub cut: bool,
 }
 
 impl Default for Shape {
     fn default() -> Self {
-        Shape { stroke_mm: 0.3, stroke: "#000000".into(), fill: String::new(), radius_mm: 0.0 }
+        Shape { stroke_mm: 0.3, stroke: "#000000".into(), fill: String::new(), radius_mm: 0.0, cut: false }
     }
 }
 
@@ -376,6 +432,10 @@ pub enum VarSource {
         pattern: String,
         #[serde(default = "one")]
         step: i64,
+        /// Start again at 1 every `day`, `week` (ISO), `month` or `year`;
+        /// empty = never.
+        #[serde(default)]
+        reset: String,
     },
     /// Current date/time from a pattern such as `{DD}/{MM}/{YYYY}`,
     /// optionally shifted (e.g. expiry = today + 30 days).
@@ -413,6 +473,9 @@ pub struct InputRules {
     /// Pick list: the value must be one of these (shown as a drop-down).
     pub options: Vec<String>,
     pub uppercase: bool,
+    /// Offer the last printed value as the default next time (kept per
+    /// computer by the app; the core does not use it).
+    pub remember: bool,
 }
 
 impl InputRules {

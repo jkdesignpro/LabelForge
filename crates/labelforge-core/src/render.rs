@@ -14,6 +14,10 @@ const PT_TO_MM: f64 = 25.4 / 72.0;
 pub struct RenderOptions {
     /// Draw the label outline (designer/preview). Off when printing.
     pub outline: bool,
+    /// Include cut lines as print-and-cut machines expect them (thin, magenta).
+    pub cut_lines: bool,
+    /// Time used by conditions; `None` = now.
+    pub now: Option<chrono::NaiveDateTime>,
 }
 
 /// Replace `{name}` with variable values. `{{`/`}}` give literal braces.
@@ -82,28 +86,41 @@ pub struct Placed {
     pub w_mm: f64,
     pub h_mm: f64,
     pub visible: bool,
+    /// Barcodes: printed width of the narrowest bar or cell, mm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_mm: Option<f64>,
 }
 
 pub struct Rendered {
     pub svg: String,
     pub errors: Vec<String>,
+    /// Things that print but probably not as meant (see [`check_box`]).
+    pub warnings: Vec<String>,
     pub boxes: Vec<Placed>,
 }
 
 /// Evaluate conditions and anchors for every object.
-pub fn layout(label: &Label, values: &HashMap<String, String>) -> (Vec<Placed>, Vec<String>) {
-    let now = chrono::Local::now().naive_local();
+pub fn layout(label: &Label, values: &HashMap<String, String>, now: Option<chrono::NaiveDateTime>) -> (Vec<Placed>, Vec<String>) {
+    let now = now.unwrap_or_else(|| chrono::Local::now().naive_local());
     let env = crate::expr::Env { vars: values, now };
     let mut errors = Vec::new();
+    let mut layer_on: HashMap<&str, bool> = HashMap::new();
+    for l in &label.layers {
+        let on = crate::expr::condition(&l.condition, &env).unwrap_or_else(|e| {
+            errors.push(format!("Layer '{}': condition: {e}", l.name));
+            true
+        });
+        layer_on.insert(&l.name, on);
+    }
     let visible: Vec<bool> = label
         .objects
         .iter()
-        .map(|o| match crate::expr::condition(&o.condition, &env) {
-            Ok(v) => v,
-            Err(e) => {
+        .map(|o| {
+            let own = crate::expr::condition(&o.condition, &env).unwrap_or_else(|e| {
                 errors.push(format!("{}: condition: {e}", o.id));
                 true
-            }
+            });
+            own && *layer_on.get(o.layer.as_str()).unwrap_or(&true)
         })
         .collect();
     let idx: HashMap<&str, usize> = label.objects.iter().enumerate().map(|(i, o)| (o.id.as_str(), i)).collect();
@@ -148,7 +165,7 @@ pub fn layout(label: &Label, values: &HashMap<String, String>) -> (Vec<Placed>, 
     for i in 0..label.objects.len() {
         let (x, y) = place(i, label, &idx, &visible, &mut pos, 0, &mut errors);
         let o = &label.objects[i];
-        out.push(Placed { id: o.id.clone(), x_mm: x, y_mm: y, w_mm: o.w_mm, h_mm: o.h_mm, visible: visible[i] });
+        out.push(Placed { id: o.id.clone(), x_mm: x, y_mm: y, w_mm: o.w_mm, h_mm: o.h_mm, visible: visible[i], module_mm: None });
     }
     (out, errors)
 }
@@ -156,7 +173,8 @@ pub fn layout(label: &Label, values: &HashMap<String, String>) -> (Vec<Placed>, 
 pub fn render_full(label: &Label, values: &HashMap<String, String>, opt: &RenderOptions) -> Rendered {
     let (w, h) = (label.width_mm, label.height_mm);
     let mut s = String::new();
-    let (boxes, mut errors) = layout(label, values);
+    let (mut boxes, mut errors) = layout(label, values, opt.now);
+    let mut warnings = Vec::new();
     let _ = write!(
         s,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">"#,
@@ -166,23 +184,47 @@ pub fn render_full(label: &Label, values: &HashMap<String, String>, opt: &Render
     if opt.outline {
         let _ = write!(
             s,
-            r##"<rect x="0" y="0" width="{}" height="{}" rx="{r}" ry="{r}" fill="#ffffff" stroke="#9aa0a6" stroke-width="0.2"/>"##,
+            r##"<rect x="0" y="0" width="{}" height="{}" rx="{r}" ry="{r}" fill="{}" stroke="#9aa0a6" stroke-width="0.2"/>"##,
             n(w),
             n(h),
+            crate::sms_r1::TAPES.iter().find(|t| label.model == "sms-r1" && t.name == label.tape).map_or("#ffffff".into(), |t| format!("#{:02x}{:02x}{:02x}", t.rgb[0], t.rgb[1], t.rgb[2])),
             r = n(label.corner_radius_mm)
         );
     }
-    for (orig, b) in label.objects.iter().zip(&boxes) {
+    for (orig, b) in label.objects.iter().zip(&mut boxes) {
         // Hidden objects are left out of prints; the designer shows them faintly.
         if !b.visible && !opt.outline {
+            continue;
+        }
+        let layer = label.layers.iter().find(|l| !l.name.is_empty() && l.name == orig.layer);
+        let prints = !orig.no_print && layer.is_none_or(|l| l.print);
+        if if opt.outline { layer.is_some_and(|l| !l.visible) } else { !prints } {
             continue;
         }
         let mut obj = orig.clone();
         obj.x_mm = b.x_mm;
         obj.y_mm = b.y_mm;
+        if let Kind::Rect(sh) | Kind::Ellipse(sh) | Kind::Path { shape: sh, .. } = &mut obj.kind {
+            if sh.cut {
+                if !opt.outline && !opt.cut_lines {
+                    continue;
+                }
+                sh.fill = String::new();
+                sh.stroke = "#ff00ff".into();
+                // Easier to see in the designer.
+                sh.stroke_mm = if opt.outline { 0.25 } else { 0.05 };
+            }
+        }
         let mut body = String::new();
-        if let Err(e) = render_object(&obj, values, label.dpi, &mut body) {
-            errors.push(format!("{}: {}", obj.id, e));
+        let mut info = Info::default();
+        let res = render_object(&obj, values, label.dpi, &mut body, &mut info);
+        b.module_mm = info.module_mm;
+        if b.visible && prints {
+            check_box(&obj, w, h, &mut info);
+            warnings.extend(info.warnings.iter().map(|m| format!("{}: {m}", title(&obj))));
+        }
+        if let Err(e) = res {
+            errors.push(format!("{}: {}", title(&obj), e));
             let _ = write!(
                 body,
                 r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#ffecec" stroke="#d93025" stroke-width="0.3" stroke-dasharray="1 0.6"/><text x="{}" y="{}" font-family="Helvetica" font-size="2.2" fill="#d93025">{}</text>"##,
@@ -190,7 +232,7 @@ pub fn render_full(label: &Label, values: &HashMap<String, String>, opt: &Render
                 n(obj.x_mm + 0.8), n(obj.y_mm + 2.8), esc(&e)
             );
         }
-        let faint = if b.visible { "" } else { r#" opacity="0.25""# };
+        let faint = if b.visible && prints { "" } else { r#" opacity="0.25""# };
         if obj.rotation.rem_euclid(360.0) != 0.0 {
             let (cx, cy) = (obj.x_mm + obj.w_mm / 2.0, obj.y_mm + obj.h_mm / 2.0);
             let _ = write!(s, r#"<g data-id="{}"{} transform="rotate({} {} {})">{}</g>"#, esc(&obj.id), faint, n(obj.rotation), n(cx), n(cy), body);
@@ -199,18 +241,63 @@ pub fn render_full(label: &Label, values: &HashMap<String, String>, opt: &Render
         }
     }
     s.push_str("</svg>");
-    Rendered { svg: s, errors, boxes }
+    Rendered { svg: s, errors, warnings, boxes }
 }
 
-fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut String) -> Result<(), String> {
+/// What rendering one object found out about it.
+#[derive(Default)]
+struct Info {
+    warnings: Vec<String>,
+    module_mm: Option<f64>,
+}
+
+/// Name for messages: the user's name for the object, or its id.
+fn title(o: &Object) -> &str {
+    if o.name.trim().is_empty() { &o.id } else { &o.name }
+}
+
+/// Names used as `{name}` in a template that have no value.
+fn missing(template: &str, values: &HashMap<String, String>, info: &mut Info) {
+    let mut rest = template;
+    while let Some(i) = rest.find(['{', '}']) {
+        rest = &rest[i..];
+        if rest.starts_with("{{") || rest.starts_with("}}") {
+            rest = &rest[2..];
+        } else if let (true, Some(end)) = (rest.starts_with('{'), rest.find('}')) {
+            if !values.contains_key(&rest[1..end]) {
+                info.warnings.push(format!("there is no variable or column called {}", &rest[..=end]));
+            }
+            rest = &rest[end + 1..];
+        } else {
+            rest = &rest[1..];
+        }
+    }
+}
+
+/// Warn about an object that reaches past the edge of the label.
+fn check_box(o: &Object, label_w: f64, label_h: f64, info: &mut Info) {
+    let (sin, cos) = o.rotation.to_radians().sin_cos();
+    let (hw, hh) = ((o.w_mm * cos).abs() + (o.h_mm * sin).abs(), (o.w_mm * sin).abs() + (o.h_mm * cos).abs());
+    let (cx, cy) = (o.x_mm + o.w_mm / 2.0, o.y_mm + o.h_mm / 2.0);
+    let out = [hw / 2.0 - cx, cx + hw / 2.0 - label_w, hh / 2.0 - cy, cy + hh / 2.0 - label_h].into_iter().fold(0.0, f64::max);
+    if out > 0.05 {
+        info.warnings.push(format!("reaches {} mm past the edge of the label", (out * 10.0).ceil() / 10.0));
+    }
+}
+
+fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut String, info: &mut Info) -> Result<(), String> {
     let (x, y, w, h) = (o.x_mm, o.y_mm, o.w_mm, o.h_mm);
     match &o.kind {
         Kind::Text(t) => {
+            missing(&t.text, values, info);
             let spans: Vec<text::Span> = if t.rich {
                 text::parse_rich(&t.text, t.bold, t.italic).into_iter().map(|sp| text::Span { text: fill(&sp.text, values), ..sp }).collect()
             } else {
                 vec![text::Span { text: fill(&t.text, values), bold: t.bold, italic: t.italic, underline: false }]
             };
+            if !t.curve.is_empty() {
+                return curved_text(o, t, &spans, s, info);
+            }
             let spacing = if t.line_spacing > 0.0 { t.line_spacing } else { 1.2 };
             let (size, lines) = text::fit(&spans, &t.font, t.size_pt * PT_TO_MM, w, h, t.wrap, t.shrink, spacing, 3.0 * PT_TO_MM);
             if t.inverse {
@@ -222,6 +309,12 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 Align::Right => ("end", x + w),
             };
             let block = text::block_height(lines.len(), size, spacing);
+            let widest = lines.iter().map(|l| l.width).fold(0.0, f64::max);
+            // Without wrap or shrink a loose box is normal, so allow some slack.
+            let slack = if t.wrap || t.shrink { 0.05 } else { size * 0.35 };
+            if widest > w + slack || block > h + slack {
+                info.warnings.push(format!("text needs {} x {} mm, its box is {} x {} mm", n1(widest), n1(block), n1(w), n1(h)));
+            }
             let top = match t.valign {
                 VAlign::Top => y,
                 VAlign::Middle => y + (h - block) / 2.0,
@@ -276,6 +369,13 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 fill_attr(&sh.fill), esc(&sh.stroke), n(sh.stroke_mm)
             );
         }
+        Kind::Path { d, shape: sh } => {
+            let _ = write!(
+                s,
+                r#"<path d="{}" fill="{}" fill-rule="evenodd" stroke="{}" stroke-width="{}" stroke-linejoin="miter"/>"#,
+                place_path(d, x, y, w, h)?, fill_attr(&sh.fill), esc(&sh.stroke), n(sh.stroke_mm)
+            );
+        }
         Kind::Line(sh) => {
             let _ = write!(
                 s,
@@ -296,6 +396,7 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
             );
         }
         Kind::Barcode(b) => {
+            missing(&b.data, values, info);
             let data = fill(&b.data, values);
             let opts = |bar_height: f64| barcode::Options {
                 show_text: b.show_text,
@@ -328,6 +429,12 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 dot_snap(w / width_mod, dpi)
             };
             let k = module_mm / unit;
+            info.module_mm = Some(module_mm);
+            if z.width * k > w + 0.05 {
+                info.warnings.push(format!("the barcode is {} mm wide at one printer dot per bar and does not fit its {} mm box", n1(z.width * k), n1(w)));
+            } else if module_mm < 0.17 {
+                info.warnings.push(format!("bars are only {:.2} mm wide; many scanners need 0.17 mm or more. Make the barcode wider or its data shorter", module_mm));
+            }
             let ox = x + (w - z.width * k) / 2.0;
             let oy = y + (h - z.height * k) / 2.0;
             let _ = write!(
@@ -337,6 +444,102 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
             );
         }
     }
+    Ok(())
+}
+
+/// Stretch path data from its 100 x 100 square over a box.
+fn place_path(d: &str, x: f64, y: f64, w: f64, h: f64) -> Result<String, String> {
+    let mut out = String::with_capacity(d.len() * 2);
+    let mut rest = d.trim_start();
+    while let Some(c) = rest.chars().next() {
+        // Which axis each number of the command belongs to.
+        let axes: &[bool] = match c {
+            'M' | 'L' | 'C' | 'Q' => &[true, false],
+            'H' => &[true],
+            'V' => &[false],
+            'Z' => &[],
+            _ => return Err(format!("Shape outline: '{c}' is not supported")),
+        };
+        out.push(c);
+        rest = rest[1..].trim_start();
+        let mut count = 0;
+        loop {
+            let end = rest.char_indices().find(|(i, ch)| !(ch.is_ascii_digit() || *ch == '.' || (*ch == '-' && *i == 0))).map_or(rest.len(), |(i, _)| i);
+            if end == 0 {
+                break;
+            }
+            let v: f64 = rest[..end].parse().map_err(|_| format!("Shape outline: '{}' is not a number", &rest[..end]))?;
+            let Some(across) = axes.get(count % axes.len().max(1)) else { return Err("Shape outline: number after Z".into()) };
+            let v = if *across { x + v / 100.0 * w } else { y + v / 100.0 * h };
+            let _ = write!(out, "{} ", format!("{v:.4}"));
+            count += 1;
+            rest = rest[end..].trim_start_matches([' ', ',', '\n', '\t', '\r']);
+        }
+        let per = match c { 'C' => 6, 'Q' => 4, 'H' | 'V' => 1, _ => 2 };
+        if (c == 'Z') != (count == 0) || count % per != 0 {
+            return Err(format!("Shape outline: wrong number of values after '{c}'"));
+        }
+    }
+    if out.starts_with('M') { Ok(out) } else { Err("Shape outline must start with M".into()) }
+}
+
+fn n1(v: f64) -> String {
+    n((v * 10.0).round() / 10.0)
+}
+
+/// Text on a circle that fills the box, along the top or the bottom.
+fn curved_text(o: &Object, t: &Text, spans: &[text::Span], s: &mut String, info: &mut Info) -> Result<(), String> {
+    let bottom = match t.curve.as_str() {
+        "top" => false,
+        "bottom" => true,
+        c => return Err(format!("Unknown text curve '{c}'")),
+    };
+    let line: Vec<text::Span> = spans.iter().map(|sp| text::Span { text: sp.text.replace('\n', " "), ..sp.clone() }).collect();
+    let outer = o.w_mm.min(o.h_mm) / 2.0;
+    let mut size = t.size_pt * PT_TO_MM;
+    let min = 3.0 * PT_TO_MM;
+    // Baseline radius: the tops (or feet) of the letters touch the circle.
+    let radius = |size: f64| outer - size * if bottom { 0.25 } else { 0.8 };
+    loop {
+        let r = radius(size);
+        let width: f64 = line.iter().map(|sp| text::measure(&t.font, sp.bold, sp.italic, size, &sp.text)).sum();
+        let room = r * std::f64::consts::TAU * 0.97;
+        if r > size * 0.5 && width <= room {
+            break;
+        }
+        if !t.shrink || size <= min {
+            info.warnings.push(format!("text is {} mm long, the circle has room for {} mm", n1(width), n1(room.max(0.0))));
+            if r <= 0.0 {
+                return Err("The text is too large for this circle".into());
+            }
+            break;
+        }
+        size = (size * 0.94).max(min);
+    }
+    let r = radius(size);
+    let (cx, cy) = (o.x_mm + o.w_mm / 2.0, o.y_mm + o.h_mm / 2.0);
+    // A full circle starting opposite the text, so the text's middle is half way.
+    let (y0, y1, sweep) = if bottom { (cy - r, cy + r, 0) } else { (cy + r, cy - r, 1) };
+    let id: String = o.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let _ = write!(
+        s,
+        r##"<path id="curve_{id}" d="M {cx} {y0} A {r} {r} 0 0 {sweep} {cx} {y1} A {r} {r} 0 0 {sweep} {cx} {y0}" fill="none"/><text font-family="{}, Helvetica, Arial, sans-serif" font-size="{}" font-weight="{}" font-style="{}" fill="{}" text-anchor="middle" xml:space="preserve"><textPath href="#curve_{id}" startOffset="{}">"##,
+        esc(&t.font), n(size),
+        if t.bold { "bold" } else { "normal" },
+        if t.italic { "italic" } else { "normal" },
+        esc(&t.color), n(r * std::f64::consts::PI),
+        cx = n(cx), y0 = n(y0), y1 = n(y1), r = n(r)
+    );
+    for sp in &line {
+        let _ = write!(
+            s,
+            r#"<tspan font-weight="{}" font-style="{}">{}</tspan>"#,
+            if sp.bold { "bold" } else { "normal" },
+            if sp.italic { "italic" } else { "normal" },
+            esc(&sp.text)
+        );
+    }
+    s.push_str("</textPath></text>");
     Ok(())
 }
 
@@ -350,7 +553,7 @@ fn dot_snap(mm: f64, dpi: u32) -> f64 {
 }
 
 /// Read a picture file for a variable image as a `data:` URI.
-fn image_file(path: &str) -> Result<String, String> {
+pub fn image_file(path: &str) -> Result<String, String> {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mime = match ext.as_str() {
         "png" => "image/png",
@@ -394,6 +597,74 @@ mod tests {
         let mut v = HashMap::new();
         v.insert("a".to_string(), "1".to_string());
         assert_eq!(fill("x{a}y{b}{{z}}", &v), "x1y{b}{z}");
+    }
+
+    #[test]
+    fn warnings_layers_and_curves() {
+        let text = |id: &str, t: &str| Object { id: id.into(), x_mm: 2.0, y_mm: 2.0, w_mm: 40.0, h_mm: 8.0, kind: Kind::Text(Text { text: t.into(), size_pt: 8.0, ..Default::default() }), ..Default::default() };
+        let mut l = Label { objects: vec![text("a", "ok"), text("b", "{nope}"), text("c", "past"), text("d", "background"), text("e", "extra")], ..Default::default() };
+        l.objects[2].x_mm = 70.0;
+        l.objects[2].name = "Edge text".into();
+        l.objects[3].no_print = true;
+        l.objects[4].layer = "Export".into();
+        l.layers = vec![Layer { name: "Export".into(), condition: "country <> \"UK\"".into(), ..Default::default() }];
+        let mut v = HashMap::new();
+        v.insert("country".to_string(), "UK".to_string());
+        let r = render_full(&l, &v, &RenderOptions::default());
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert_eq!(r.warnings, vec!["b: there is no variable or column called {nope}", "Edge text: reaches 10 mm past the edge of the label"]);
+        assert!(!r.svg.contains("background") && !r.svg.contains("extra"));
+        v.insert("country".to_string(), "DE".to_string());
+        assert!(render_full(&l, &v, &RenderOptions::default()).svg.contains("extra"));
+        l.layers[0].print = false;
+        assert!(!render_full(&l, &v, &RenderOptions::default()).svg.contains("extra"));
+        let designer = render_full(&l, &v, &RenderOptions { outline: true, ..Default::default() }).svg;
+        assert!(designer.contains("background") && designer.contains("extra"));
+        l.layers[0].visible = false;
+        assert!(!render_full(&l, &v, &RenderOptions { outline: true, ..Default::default() }).svg.contains("extra"));
+
+        // Curved text really follows the circle in the rasteriser too.
+        let mut c = Label { width_mm: 40.0, height_mm: 40.0, ..Default::default() };
+        let mut o = Object { id: "round".into(), x_mm: 0.0, y_mm: 0.0, w_mm: 40.0, h_mm: 40.0, ..text("x", "VALVE 101") };
+        o.id = "round".into();
+        for (curve, top) in [("top", true), ("bottom", false)] {
+            if let Kind::Text(t) = &mut o.kind {
+                t.curve = curve.into();
+            }
+            c.objects = vec![o.clone()];
+            let r = render_full(&c, &v, &RenderOptions::default());
+            assert!(r.errors.is_empty() && r.warnings.is_empty(), "{:?} {:?}", r.errors, r.warnings);
+            let m = crate::raster::mono(&r.svg, 203.0, 160).unwrap();
+            let ink = |y0: u32, y1: u32| (y0..y1).any(|y| (0..m.width).any(|x| m.get(x, y)));
+            assert_eq!(ink(0, m.height / 4), top, "{curve}");
+            assert_eq!(ink(m.height * 3 / 4, m.height), !top, "{curve}");
+        }
+        // A barcode squeezed below what scanners read.
+        c.objects = vec![Object { id: "bc".into(), x_mm: 1.0, y_mm: 1.0, w_mm: 12.0, h_mm: 8.0, kind: Kind::Barcode(Barcode { data: "10098101-0001".into(), ..Default::default() }), ..Default::default() }];
+        c.dpi = 600;
+        let r = render_full(&c, &v, &RenderOptions::default());
+        assert!(r.warnings[0].contains("bars are only"), "{:?}", r.warnings);
+        assert!(r.boxes[0].module_mm.unwrap() < 0.17);
+    }
+
+    #[test]
+    fn shapes_and_cut_lines() {
+        assert_eq!(place_path("M0 0 L100,50 H0 Z", 10.0, 20.0, 50.0, 40.0).unwrap(), "M10.0000 20.0000 L60.0000 40.0000 H10.0000 Z");
+        for bad in ["", "L1 1", "M1", "M0 0 a1 1", "M0 0 C1 1 2 2 Z", "M0 0 Z 4"] {
+            assert!(place_path(bad, 0.0, 0.0, 1.0, 1.0).is_err(), "{bad}");
+        }
+        let shape = Shape { cut: true, fill: "#000000".into(), stroke_mm: 3.0, ..Default::default() };
+        let o = |id: &str, kind| Object { id: id.into(), kind, ..Default::default() };
+        let l = Label { objects: vec![o("tag", Kind::Path { d: "M0 0 H100 L50 100 Z".into(), shape: shape.clone() }), o("round", Kind::Ellipse(shape))], ..Default::default() };
+        // The cut shape is part of the file format.
+        let j = l.to_json();
+        assert!(j.contains(r#""type": "path""#) && j.contains(r#""cut": true"#));
+        assert_eq!(Label::from_json(&j).unwrap(), l);
+        let svg = |opt: RenderOptions| render_full(&l, &HashMap::new(), &opt).svg;
+        assert!(!svg(RenderOptions::default()).contains("ff00ff"));
+        let d = crate::vector::drawing(&svg(RenderOptions { cut_lines: true, ..Default::default() }), 300.0).unwrap();
+        assert_eq!(d.items.iter().filter(|i| matches!(i, crate::vector::Item::Cut { path } if crate::vector::is_closed(path))).count(), 2);
+        assert_eq!(d.items.len(), 2);
     }
 
     #[test]
@@ -442,7 +713,7 @@ mod tests {
         }
         let mut v = HashMap::new();
         v.insert("part".into(), "10098101".into());
-        let (svg, errs) = render_svg(&l, &v, &RenderOptions { outline: true });
+        let (svg, errs) = render_svg(&l, &v, &RenderOptions { outline: true, ..Default::default() });
         assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"));
         assert!(svg.contains("Part 10098101"));
         assert!(svg.contains("&lt;&amp;&gt;"));
@@ -463,15 +734,15 @@ mod tests {
         l.objects = vec![b, a, c]; // order must not matter
         let mut v = HashMap::new();
         v.insert("lot".to_string(), "L42".to_string());
-        let (boxes, errs) = layout(&l, &v);
+        let (boxes, errs) = layout(&l, &v, None);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!((boxes[0].y_mm, boxes[1].visible), (2.0 + 5.0 + 1.0, true)); // b below a + 1 mm gap
         assert_eq!((boxes[2].x_mm, boxes[2].y_mm), (2.0 + 30.0 + 2.0, 2.0));
         v.insert("lot".to_string(), "".to_string());
-        let (boxes, _) = layout(&l, &v);
+        let (boxes, _) = layout(&l, &v, None);
         assert!(!boxes[1].visible);
         assert_eq!(boxes[0].y_mm, 2.0); // b moves up into a's place
-        let (svg, _) = render_svg(&l, &v, &RenderOptions { outline: false });
+        let (svg, _) = render_svg(&l, &v, &RenderOptions::default());
         assert!(!svg.contains(r#"data-id="a""#));
     }
 

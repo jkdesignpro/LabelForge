@@ -16,7 +16,7 @@
       "kind": { "type": "rect", "stroke_mm": 0.4, "stroke": "#000000", "fill": "", "radius_mm": 1.5 } },
     { "id": "title", "x_mm": 4.0, "y_mm": 4.0, "w_mm": 60.0, "h_mm": 8.0,
       "kind": { "type": "text", "text": "PART {part}", "font": "Helvetica", "size_pt": 18.0, "bold": true, "color": "#000000" } },
-    { "id": "mat", "x_mm": 4.0, "y_mm": 13.0, "w_mm": 60.0, "h_mm": 5.0,
+    { "id": "mat", "x_mm": 4.0, "y_mm": 13.0, "w_mm": 60.0, "h_mm": 8.0,
       "kind": { "type": "text", "text": "Material: {material}\nDate: {date}", "font": "Helvetica", "size_pt": 9.0, "color": "#000000" } },
     { "id": "rule", "x_mm": 4.0, "y_mm": 23.0, "w_mm": 60.0, "h_mm": 0.0,
       "kind": { "type": "line", "stroke_mm": 0.3, "stroke": "#000000" } },
