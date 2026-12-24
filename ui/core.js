@@ -25,7 +25,12 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
 
-export function status(msg, isErr = false) {
+let said = 0;
+/** Show a line in the status bar. A drawing passes the time it began: it
+ *  does not wipe out a message that came while it was still on its way. */
+export function status(msg, isErr = false, drawingSince) {
+  if (drawingSince === undefined) said = performance.now();
+  else if (said > drawingSince) return;
   const s = $('#status');
   s.textContent = msg;
   s.className = 'status' + (isErr ? ' err' : '');

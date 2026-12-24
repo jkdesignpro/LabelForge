@@ -17,6 +17,11 @@ SATO and Honeywell printers.
 - docs/PRINTERS.md: which printers work and how, what is sent to a SATO
   printer, and the makers' manuals it comes from.
 
+### Fixed
+- A message in the status line, such as *A label is between 1 and 5000 mm*,
+  could be wiped out at once by a drawing of the label that was still on its
+  way. The message now stays.
+
 ### Not in this version
 - Honeywell's own languages (DPL, Fingerprint, IPL). The Datamax manual does
   not settle which way up a stored picture prints, so DPL waits for a

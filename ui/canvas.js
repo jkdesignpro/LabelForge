@@ -10,7 +10,7 @@ const scale = () => MM_PX * state.zoom;
 // ---------- drawing ----------
 let renderSeq = 0;
 export async function renderCanvas() {
-  const seq = ++renderSeq;
+  const seq = ++renderSeq, began = performance.now();
   try {
     if (state.label.variables.some((v) => v.source === 'global')) {
       try { state.counters = await call('peek_counters', { label: state.label }); } catch (e) { /* shown by render */ }
@@ -37,8 +37,8 @@ export async function renderCanvas() {
     state.sms = res.sms_r1 || null;
     renderChecks();
     const L = state.label;
-    if (res.errors.length) status(res.errors.join('  |  '), true);
-    else status(`${L.name}  ·  ${L.width_mm} × ${L.height_mm} mm  ·  ${here().length} object${here().length === 1 ? '' : 's'}${res.warnings.length ? `  ·  ${res.warnings.length} to check` : ''}${state.dirty ? '  ·  unsaved' : ''}${state.verText ? '  ·  ' + state.verText : ''}${state.path ? '  ·  ' + state.path : ''}`);
+    if (res.errors.length) status(res.errors.join('  |  '), true, began);
+    else status(`${L.name}  ·  ${L.width_mm} × ${L.height_mm} mm  ·  ${here().length} object${here().length === 1 ? '' : 's'}${res.warnings.length ? `  ·  ${res.warnings.length} to check` : ''}${state.dirty ? '  ·  unsaved' : ''}${state.verText ? '  ·  ' + state.verText : ''}${state.path ? '  ·  ' + state.path : ''}`, false, began);
   } catch (e) {
     if (seq === renderSeq) status('Render failed: ' + why(e), true);
   }
