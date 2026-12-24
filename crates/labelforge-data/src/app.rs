@@ -407,6 +407,12 @@ impl App {
             "sms_r1" => Ok(api::sms_r1_materials()),
             "example_label" => Ok(include_str!("../../../examples/part-tag.lfl").into()),
             "outline" => out(vector::outline(text(a, "svg"))?),
+            "pdf_page" => {
+                // The file as base64, with or without the `data:...;base64,` a browser puts in front.
+                let data = text(a, "data");
+                let data = data.split_once("base64,").map_or(data, |(_, d)| d);
+                out(labelforge_core::pdf_in::page(labelforge_core::pdf_in::unbase64(data)?, a["page"].as_u64().unwrap_or(1) as usize)?)
+            }
             "version" => Ok(env!("CARGO_PKG_VERSION").into()),
 
             // Counters

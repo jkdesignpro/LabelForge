@@ -9,6 +9,7 @@ pub mod expr;
 pub mod library;
 pub mod model;
 pub mod pattern;
+pub mod pdf_in;
 pub mod printer;
 pub mod raster;
 pub mod remote;

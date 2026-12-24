@@ -45,11 +45,12 @@
       <button data-add="ellipse">Ellipse</button>
       <button data-add="line">Line</button>
       <select id="addshape" title="Add a shape"></select>
-      <button data-add="image">Picture…</button>
+      <button data-add="image" title="A PNG, JPEG or SVG picture, or a page of a PDF">Picture…</button>
       <button data-add="symbol">Symbol…</button>
+      <button data-add="table" title="A grid of text, such as a parts list">Table</button>
       <button data-add="cut" title="Outline for print-and-cut machines such as the Rebo SMS-R1">Cut line</button>
     </div>
-    <input type="file" id="imagefile" accept="image/png,image/jpeg,image/svg+xml" hidden>
+    <input type="file" id="imagefile" accept="image/png,image/jpeg,image/svg+xml,application/pdf,.pdf" hidden>
     <input type="file" id="openfile" accept=".lfl,application/json" hidden>
     <input type="file" id="svgfile" accept=".svg,image/svg+xml" hidden>
 
@@ -284,6 +285,17 @@
     <div class="vercols"><div id="verlist" class="datapreview"></div><div id="verside"></div></div>
     <p id="vererr" class="err"></p>
     <menu><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="pdfdlg">
+  <form method="dialog" class="form">
+    <h2>Page of the PDF</h2>
+    <div id="pdfview"></div>
+    <label>Page <span class="row"><input id="pdfpage" type="number" min="1" value="1"> <span id="pdfof"></span></span></label>
+    <p class="hint">The page comes in as a drawing, so it stays sharp at any size.</p>
+    <p id="pdferr" class="err"></p>
+    <menu><button value="default" class="primary" id="pdfok">Use this page</button><button value="cancel">Cancel</button></menu>
   </form>
 </dialog>
 

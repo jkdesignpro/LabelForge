@@ -814,6 +814,72 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     refused();
   });
 
+  await test('tables and lists', async () => {
+    await blank();
+    await p.click('[data-add=table]');
+    await p.fill('[data-k=tablecells]', 'Part | Qty\nBolt M6 x 20 | 12\nNut M6\t12');
+    await p.fill('[data-k=tablewidths]', '3 1');
+    await p.fill('[data-k=tablealigns]', 'l r');
+    await p.check('[data-k=headfill]');
+    await settle();
+    assert.deepStrictEqual(await st('(({ rows, col_widths, aligns, header_fill }) => [rows, col_widths, aligns, header_fill])(s.label.objects[0].kind)'),
+      [[['Part', 'Qty'], ['Bolt M6 x 20', '12'], ['Nut M6', '12']], [3, 1], ['left', 'right'], '#000000']);
+    assert.match(await p.textContent('#objlist'), /Table: Part, Qty/);
+    const svg = () => p.innerHTML('#paper');
+    assert((await svg()).includes('>Bolt M6 x 20<') && (await svg()).includes('text-anchor="end"'));
+    assert.equal(await st('s.warnings.length'), 0);
+    await p.selectOption('[data-k="kind.grid"]', 'none');
+    await settle();
+    assert(await p.isHidden('[data-k="kind.line_mm"]'));
+    await p.keyboard.press('Control+z');
+    // A text becomes a list.
+    await p.click('[data-add=text]');
+    await p.fill('[data-k="kind.text"]', 'Wear gloves\nKeep dry');
+    await p.selectOption('[data-k="kind.list"]', 'bullet');
+    await settle();
+    assert.equal(((await svg()).match(/•/g) || []).length, 2);
+    assert(await p.isHidden('[data-k="kind.align"]'));
+    await p.selectOption('[data-k="kind.list"]', 'number');
+    await settle();
+    assert((await svg()).includes('>2.<'));
+    await template('Box contents');
+    assert.equal(await st('s.warnings.length'), 0);
+    await shot('table');
+  });
+
+  await test('a page of a PDF becomes a picture', async () => {
+    // A PDF as other programs make them: two pages with text in a font, a drawing and a photo.
+    const maker = await context.newPage();
+    await maker.setContent(`<style>@page { size: 80mm 40mm; margin: 0 } body { margin: 0; font-family: serif } section { height: 40mm; padding: 4mm; box-sizing: border-box; break-after: page }</style>
+      <section><h1 style="margin:0">Page one</h1></section>
+      <section><b style="font-size:20pt">DRAWING 4711</b><svg width="60" height="40" style="display:block"><circle cx="20" cy="20" r="18" fill="none" stroke="black" stroke-width="3"/></svg>
+      <img width="40" height="40" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFUlEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg=="></section>`);
+    const file = path.join(tmp, 'drawing.pdf');
+    await maker.pdf({ path: file, width: '80mm', height: '40mm', printBackground: true });
+    await maker.close();
+    await blank();
+    await p.setInputFiles('#imagefile', file);
+    await p.waitForSelector('#pdfdlg[open] #pdfview img');
+    assert.equal(await p.textContent('#pdfof'), 'of 2');
+    await p.fill('#pdfpage', '2');
+    await p.waitForFunction(() => atob(document.querySelector('#pdfview img').src.split(',')[1]).length > 500);
+    await p.fill('#pdfpage', '2');
+    await wait(400);
+    await p.click('#pdfok');
+    await p.waitForFunction(async () => { const { state } = await import('/core.js'); return state.label.objects.length === 1; });
+    await settle();
+    const o = await st('(({ name, w_mm, h_mm, kind }) => [name, Math.round(w_mm), Math.round(h_mm), kind.type, kind.data_uri.slice(0, 26)])(s.label.objects[0])');
+    assert.deepStrictEqual(o, ['drawing', 80, 40, 'image', 'data:image/svg+xml;base64,']);
+    assert.equal(await st('s.warnings.length'), 0);
+    await shot('pdf');
+    // Not a PDF at all.
+    const bad = path.join(tmp, 'bad.pdf');
+    fs.writeFileSync(bad, 'hello');
+    await p.setInputFiles('#imagefile', bad);
+    await p.waitForSelector('#status.err:has-text("not a PDF")');
+    refused();
+  });
+
   await test('exports: PNG, PDF, SVG and saving', async () => {
     for (const [f, head] of [['png', '\x89PNG'], ['pdf', '%PDF'], ['svg', '<svg'], ['svgcut', '<svg']]) {
       const [d] = await Promise.all([p.waitForEvent('download'), p.selectOption('#exportfmt', f)]);

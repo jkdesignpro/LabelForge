@@ -222,12 +222,13 @@ pub fn label_values(label: &Label) -> (Vec<Needed>, Vec<String>) {
     }
     // Columns can also be used straight in a text or barcode.
     for o in &label.objects {
-        let template = match &o.kind {
-            crate::Kind::Text(t) => &t.text,
-            crate::Kind::Barcode(b) => &b.data,
+        let templates: Vec<&String> = match &o.kind {
+            crate::Kind::Text(t) => vec![&t.text],
+            crate::Kind::Barcode(b) => vec![&b.data],
+            crate::Kind::Table(t) => t.rows.iter().flatten().collect(),
             _ => continue,
         };
-        for n in render::names(template) {
+        for n in templates.into_iter().flat_map(|t| render::names(t)) {
             if !label.variables.iter().any(|v| v.name == n) {
                 add(n, "field", "");
             }

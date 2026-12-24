@@ -83,6 +83,7 @@ function describe(o) {
     case 'text': return 'Text: ' + k.text.split('\n')[0];
     case 'barcode': return symName(k.symbology) + ': ' + k.data;
     case 'image': return 'Picture';
+    case 'table': return 'Table: ' + (k.rows[0] || []).filter(Boolean).join(', ');
     case 'path': return k.cut ? 'Cut line' : 'Shape';
     default: return k.cut ? 'Cut line' : { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line' }[k.type];
   }
@@ -225,7 +226,7 @@ function colour(label, key, value) {
 }
 // ---------- several objects at once ----------
 const same = (list, f) => (list.length && list.every((x) => f(x) === f(list[0])) ? f(list[0]) : '');
-const inkOf = (o) => (o.kind.type === 'text' || o.kind.type === 'barcode' ? o.kind.color : ['rect', 'ellipse', 'line', 'path'].includes(o.kind.type) && !o.kind.cut ? (o.kind.stroke_mm > 0 || !o.kind.fill ? o.kind.stroke : o.kind.fill) : undefined);
+const inkOf = (o) => (['text', 'barcode', 'table'].includes(o.kind.type) ? o.kind.color : ['rect', 'ellipse', 'line', 'path'].includes(o.kind.type) && !o.kind.cut ? (o.kind.stroke_mm > 0 || !o.kind.fill ? o.kind.stroke : o.kind.fill) : undefined);
 function multiFields(sel) {
   const texts = sel.filter((x) => x.kind.type === 'text'), inked = sel.filter((x) => inkOf(x) !== undefined);
   let h = '';
@@ -247,7 +248,7 @@ function wireMulti(p) {
     const v = e.target.value;
     mutate(() => {
       for (const x of selected()) {
-        if (x.kind.type === 'text' || x.kind.type === 'barcode') x.kind.color = v;
+        if (['text', 'barcode', 'table'].includes(x.kind.type)) x.kind.color = v;
         else if (inkOf(x) !== undefined) { if (x.kind.stroke_mm > 0 || !x.kind.fill) x.kind.stroke = v; if (x.kind.fill) x.kind.fill = v; }
       }
     }, 'multicolour');
@@ -320,7 +321,8 @@ export function renderProps() {
     h += field('Colour', 'kind.color', k.color, 'color');
     h += choice('Shape', 'kind.curve', k.curve || '', [['', 'Straight'], ['top', 'Round the top of a circle'], ['bottom', 'Round the bottom of a circle']]);
     if (!k.curve) {
-      h += choice('Align', 'kind.align', k.align || 'left', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]);
+      h += choice('List', 'kind.list', k.list || '', [['', 'No'], ['bullet', 'Bullets, one for each line'], ['dash', 'Dashes'], ['number', 'Numbers: 1. 2. 3.']]);
+      if (!k.list) h += choice('Align', 'kind.align', k.align || 'left', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]);
       h += choice('Vertical', 'kind.valign', k.valign || 'top', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]);
       h += field('Line spacing', 'kind.line_spacing', k.line_spacing || 1.2, 'number', 'step="0.05" min="0.5" max="4"');
     }
@@ -365,10 +367,21 @@ export function renderProps() {
       }
     }
     if (k.type === 'rect') h += field('Corner mm', 'kind.radius_mm', k.radius_mm, 'number', 'step="0.1" min="0"');
+  } else if (k.type === 'table') {
+    h += field('Cells', 'tablecells', k.rows.map((r) => r.join(' | ')).join('\n'), 'textarea', 'rows="5" wrap="off"');
+    h += '<p class="hint">One row on each line, with | between the cells. Rows pasted from a spreadsheet work too. <code>{name}</code> works as in a text.</p>';
+    h += '<div class="pair">' + field('Column widths', 'tablewidths', (k.col_widths || []).join(' '), 'text', 'placeholder="equal, or e.g. 3 1 1"') + field('Column align', 'tablealigns', (k.aligns || []).map((a) => a[0].toUpperCase()).join(' '), 'text', 'placeholder="L C R"') + '</div>';
+    h += field('Font', 'kind.font', k.font, 'text', 'list="fontlist"');
+    h += '<div class="pair">' + field('Size pt', 'kind.size_pt', k.size_pt, 'number', 'step="0.5" min="2"') + field('Padding mm', 'kind.pad_mm', k.pad_mm, 'number', 'step="0.1" min="0"') + '</div>';
+    h += '<div class="checks">' + field('Heading row', 'kind.header', k.header, 'checkbox') + field('Heading filled', 'headfill', !!k.header_fill, 'checkbox');
+    h += field('Word wrap', 'kind.wrap', !!k.wrap, 'checkbox') + field('Shrink to fit', 'kind.shrink', !!k.shrink, 'checkbox') + '</div>';
+    h += field('Colour', 'kind.color', k.color, 'color');
+    h += choice('Lines', 'kind.grid', k.grid || 'all', [['all', 'All'], ['rows', 'Between rows'], ['outer', 'Frame only'], ['none', 'None']]);
+    if (k.grid !== 'none') h += field('Line mm', 'kind.line_mm', k.line_mm, 'number', 'step="0.05" min="0"');
   } else if (k.type === 'image') {
     h += '<div class="btngrid"><button id="replaceimg" class="small">Replace…</button><button id="tosymbol" class="small">Pick a symbol…</button></div>';
     if (k.data_uri.startsWith('data:image/svg')) h += colour('Recolour', 'recolour', remember.get('recolour', '#000000')) + '<p class="hint">Gives the whole drawing one colour.</p>';
-    h += field('Picture file', 'kind.path', k.path || '', 'text', 'placeholder="optional, e.g. P:\\photos\\{part}.png"');
+    h += field('Picture file', 'kind.path', k.path || '', 'text', 'placeholder="optional, e.g. P:\\photos\\{part}.png or .pdf"');
     h += '<p class="hint">A picture file path (it can use variables) is read for every label when printing. The embedded picture is then only a placeholder.</p>';
   }
   const others = state.label.objects.filter((x) => x.id !== o.id);
@@ -401,22 +414,31 @@ function renderModule() {
   if (el) el.textContent = m ? `Narrowest bar or cell: ${m.toFixed(3)} mm (${Math.round((m * state.label.dpi) / 25.4)} dots at ${state.label.dpi} dpi)` : '';
 }
 
-const REBUILD = ['kind.symbology', 'kind.maxi_mode', 'fillon', 'locked', 'anchor.to', 'kind.rich', 'kind.curve', 'kind.cut', 'recolour'];
+const REBUILD = ['kind.symbology', 'kind.maxi_mode', 'fillon', 'locked', 'anchor.to', 'kind.rich', 'kind.curve', 'kind.cut', 'recolour', 'kind.list', 'kind.grid'];
 function onPropInput(e) {
   const el = e.target;
   const key = el.dataset.k;
   const o = obj(state.sel);
   if (!key || !o) return;
   let v = el.type === 'checkbox' ? el.checked : el.value;
+  // Typing already did it. Doing it again when the field is left would build
+  // the panel anew, and the click that left the field would land on nothing.
+  const typed = e.type === 'change' && el.type !== 'checkbox' && el.tagName !== 'SELECT' && !REBUILD.includes(key);
+  if (typed && el.type !== 'number') return;
   if (el.type === 'number' || key === 'kind.maxi_mode') {
     v = parseFloat(v);
     if (!isFinite(v)) return;
     // A box cannot be inside out, and letters and lines have a size.
-    const least = { w_mm: o.kind.type === 'line' ? 0 : 0.1, h_mm: o.kind.type === 'line' ? 0 : 0.1, 'kind.size_pt': 1, 'kind.text_size_pt': 1, 'kind.stroke_mm': 0, 'kind.radius_mm': 0, 'kind.line_spacing': 0.5 }[key];
+    const least = { w_mm: o.kind.type === 'line' ? 0 : 0.1, h_mm: o.kind.type === 'line' ? 0 : 0.1, 'kind.size_pt': 1, 'kind.text_size_pt': 1, 'kind.stroke_mm': 0, 'kind.radius_mm': 0, 'kind.line_spacing': 0.5, 'kind.line_mm': 0, 'kind.pad_mm': 0 }[key];
     if (least !== undefined && v < least) { if (e.type !== 'change') return; v = least; el.value = v; }
+    else if (typed) return;
   }
   mutate(() => {
     if (key === 'fillon') o.kind.fill = v ? '#000000' : '';
+    else if (key === 'tablecells') o.kind.rows = v.split('\n').map((r) => r.split(/\t|\|/).map((c) => c.trim()));
+    else if (key === 'tablewidths') o.kind.col_widths = v.split(/[\s,;]+/).map(parseFloat).filter((x) => x > 0);
+    else if (key === 'tablealigns') o.kind.aligns = (v.toLowerCase().match(/[lcr]/g) || []).map((c) => ({ l: 'left', c: 'center', r: 'right' }[c]));
+    else if (key === 'headfill') o.kind.header_fill = v ? o.kind.color : '';
     else if (key === 'recolour') { remember.set('recolour', v); o.kind.data_uri = recolour(o.kind.data_uri, v); }
     else if (key === 'anchor.to') o.anchor = v ? { to: v, horizontal: o.anchor?.horizontal || 'none', vertical: o.anchor?.vertical || 'below' } : null;
     else if (key.startsWith('anchor.')) o.anchor[key.slice(7)] = v;
@@ -519,6 +541,7 @@ function renameVariable(l, from, to) {
   const bare = (t) => (typeof t === 'string' ? t.split(/("(?:\\.|[^"\\])*")/).map((part, i) => (i % 2 ? part : part.replace(word, (w) => (w === from ? to : w)))).join('') : t);
   for (const o of l.objects) {
     for (const k of ['text', 'data', 'path', 'maxi_primary']) if (o.kind[k] !== undefined) o.kind[k] = braces(o.kind[k]);
+    if (o.kind.rows) o.kind.rows = o.kind.rows.map((r) => r.map(braces));
     if (o.condition) o.condition = bare(o.condition);
   }
   if (l.rfid_epc) l.rfid_epc = braces(l.rfid_epc);
@@ -693,7 +716,7 @@ export function addObject(prefix, props) {
       // Leave some room around it, and make the letters smaller too.
       const f = ['image', 'path', 'barcode'].includes(o.kind.type) ? k : k * 0.9;
       o.w_mm = round2(o.w_mm * f); o.h_mm = round2(o.h_mm * f);
-      if (o.kind.type === 'text') o.kind = { ...o.kind, size_pt: Math.max(4, Math.floor(o.kind.size_pt * f)) };
+      if (o.kind.type === 'text' || o.kind.type === 'table') o.kind = { ...o.kind, size_pt: Math.max(4, Math.floor(o.kind.size_pt * f)) };
     }
     o.x_mm = round2(Math.max(0, Math.min(o.x_mm, L.width_mm - o.w_mm)));
     o.y_mm = round2(Math.max(0, Math.min(o.y_mm, L.height_mm - o.h_mm)));
@@ -701,6 +724,7 @@ export function addObject(prefix, props) {
   mutate((l) => l.objects.push(o));
   select(o.id);
 }
+export const tableKind = (rows, more = {}) => ({ type: 'table', rows, col_widths: [], aligns: [], font: 'Helvetica', size_pt: 8, color: '#000000', header: true, header_fill: '', grid: 'all', line_mm: 0.25, pad_mm: 0.8, wrap: true, shrink: false, ...more });
 function add(type) {
   const L = state.label;
   const sh = { stroke_mm: 0.3, stroke: '#000000', fill: '', radius_mm: 0, cut: false };
@@ -712,6 +736,7 @@ function add(type) {
     case 'rect': addObject('rect', { h_mm: 15, kind: { type: 'rect', ...sh } }); break;
     case 'ellipse': addObject('ellipse', { w_mm: 15, h_mm: 15, kind: { type: 'ellipse', ...sh } }); break;
     case 'line': addObject('line', { h_mm: 0, kind: { type: 'line', ...sh } }); break;
+    case 'table': addObject('table', { w_mm: 50, h_mm: 16, kind: tableKind([['Item', 'Qty'], ['', ''], ['', '']]) }); break;
     case 'cut': {
       const m = 1.5;
       addObject('cut', { x_mm: m, y_mm: m, w_mm: round2(L.width_mm - 2 * m), h_mm: round2(L.height_mm - 2 * m), kind: { type: 'rect', ...sh, radius_mm: 2, cut: true } });
@@ -760,22 +785,57 @@ function readImage(f, done) {
   rd.onload = () => done(rd.result);
   rd.readAsDataURL(f);
 }
+const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+/** A picture file for the label: straight in, or a page of a PDF. */
+function takePicture(f, target = null) {
+  const put = (uri, width, name) => {
+    if (target && obj(target)) { mutate(() => { obj(target).kind.data_uri = uri; }); rebuildProps(); } else addImage(uri, width, name);
+  };
+  if (!isPdf(f)) { readImage(f, (uri) => put(uri)); return; }
+  const rd = new FileReader();
+  rd.onload = async () => {
+    try {
+      const page = await pickPdfPage(rd.result);
+      if (page) put(page.data_uri, round2(Math.min(page.width_mm, Math.max(5, state.label.width_mm - 4))), f.name.replace(/\.pdf$/i, ''));
+    } catch (err) { status(why(err), true); }
+  };
+  rd.readAsDataURL(f);
+}
+/** Show a page of the PDF; with more pages than one, let the user choose. */
+async function pickPdfPage(data) {
+  let page = await call('pdf_page', { data, page: 1 });
+  if (page.pages === 1) return page;
+  const d = $('#pdfdlg'), no = $('#pdfpage');
+  const show = () => { $('#pdfview').innerHTML = `<img src="${page.data_uri}" alt="">`; };
+  no.value = 1; no.max = page.pages;
+  $('#pdfof').textContent = `of ${page.pages}`;
+  $('#pdferr').textContent = '';
+  show();
+  let seq = 0;
+  no.oninput = async () => {
+    const n = parseInt(no.value, 10), s = ++seq;
+    if (!(n >= 1 && n <= page.pages)) return;
+    try { const p = await call('pdf_page', { data, page: n }); if (s === seq) { page = p; show(); $('#pdferr').textContent = ''; } } catch (err) { $('#pdferr').textContent = why(err); }
+  };
+  d.returnValue = '';
+  d.showModal();
+  await new Promise((done) => d.addEventListener('close', done, { once: true }));
+  $('#pdfview').innerHTML = '';
+  return d.returnValue === 'default' ? page : null;
+}
 $('#imagefile').addEventListener('change', (e) => {
   const f = e.target.files[0];
   e.target.value = '';
-  if (!f) return;
-  readImage(f, (uri) => {
-    if (imageTarget && obj(imageTarget)) { mutate(() => { obj(imageTarget).kind.data_uri = uri; }); rebuildProps(); } else addImage(uri);
-  });
+  if (f) takePicture(f, imageTarget);
 });
 $('#stage').addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
 $('#stage').addEventListener('drop', (e) => {
   const f = e.dataTransfer.files[0];
   if (!f) return;
   e.preventDefault();
-  if (/^image\/(png|jpeg|svg\+xml)$/.test(f.type)) readImage(f, (uri) => addImage(uri));
+  if (/^image\/(png|jpeg|svg\+xml)$/.test(f.type) || isPdf(f)) takePicture(f);
   else if (/\.lfl$/i.test(f.name)) openText(f);
-  else status('Drop a PNG, JPEG or SVG picture, or a LabelForge label', true);
+  else status('Drop a PNG, JPEG or SVG picture, a PDF, or a LabelForge label', true);
 });
 
 // ---------- copy, paste, duplicate ----------

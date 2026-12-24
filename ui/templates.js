@@ -54,6 +54,16 @@ export const TEMPLATES = [
   label('Serial number plate', 60, 30, [
     rect(1, 1, 58, 28, { stroke_mm: 0.4, radius_mm: 1 }), text(3, 3, 54, 7, '{model}', 14, { ...bold, shrink: true }), text(3, 11, 34, 5, 'S/N {sn}', 10, bold), text(3, 16.5, 34, 5, 'Built {week}', 9), text(3, 22, 34, 5, '{rating}', 9, { shrink: true }), code(41, 11, 15.5, 15.5, 'datamatrix', '{sn}'),
   ], [{ name: 'model', source: 'fixed', value: 'Model 100' }, { name: 'rating', source: 'fixed', value: '230 V  50 Hz  1.5 kW' }, counter('sn', 'serial', '{YY}{WW}-{SEQ:0000}'), date('week', 'week {WW}, {YYYY}')]),
+  label('Box contents', 100, 70, [
+    text(4, 3, 92, 7, 'BOX {box}', 16, bold),
+    text(4, 11, 92, 4.5, 'Order {order}   Packed {date}', 9),
+    { x_mm: 4, y_mm: 18, w_mm: 92, h_mm: 26, kind: { type: 'table', rows: [['Part', 'Description', 'Qty'], ['{part1}', '{desc1}', '{qty1}'], ['{part2}', '{desc2}', '{qty2}'], ['{part3}', '{desc3}', '{qty3}']], col_widths: [2, 4, 1], aligns: ['left', 'left', 'right'], font: 'Helvetica', size_pt: 8, color: '#000000', header: true, header_fill: '#000000', grid: 'all', line_mm: 0.25, pad_mm: 0.8, wrap: true, shrink: true } },
+    text(4, 47, 60, 20, 'Check the count before closing\nKeep dry\nThis side up', 8, { list: 'bullet', wrap: true }),
+    code(70, 46, 22, 22, 'qr', '{box};{order}', { show_text: false }),
+  ], [ask('box', 'Box number', '1 of 1'), ask('order', 'Order', 'SO-1001'), date('date'),
+    ask('part1', 'Part 1', '10098101'), ask('desc1', 'Description 1', 'Bush, stainless'), ask('qty1', 'Quantity 1', '50'),
+    ask('part2', 'Part 2', ''), ask('desc2', 'Description 2', ''), ask('qty2', 'Quantity 2', ''),
+    ask('part3', 'Part 3', ''), ask('desc3', 'Description 3', ''), ask('qty3', 'Quantity 3', '')]),
   label('Shipping label', 101.6, 152.4, [
     text(5, 5, 60, 4, 'FROM', 8), text(5, 9, 91, 18, '{from}', 10, { wrap: true }), line(3, 30, 95.6, 0, 0.6), text(5, 33, 60, 4, 'TO', 8), text(5, 38, 91, 42, '{to}', 18, { ...bold, wrap: true, shrink: true }), line(3, 83, 95.6, 0, 0.6),
     text(5, 86, 45, 5, 'Order {order}', 11), text(5, 92, 45, 5, 'Parcel {n} of {total}', 11), text(50, 86, 47, 5, 'Weight {weight} kg', 11), line(3, 100, 95.6, 0, 0.6), code(8, 105, 85, 28, 'code128', '{order}-{n}'), symbol('This way up', 66, 136, 13), symbol('Fragile', 82, 136, 13),

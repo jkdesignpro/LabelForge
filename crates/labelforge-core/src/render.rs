@@ -306,6 +306,10 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 return curved_text(o, t, &spans, s, info);
             }
             let spacing = if t.line_spacing > 0.0 { t.line_spacing } else { 1.2 };
+            if !t.list.is_empty() {
+                list_text(o, t, values, spacing, s, info);
+                return Ok(());
+            }
             let (size, lines) = text::fit(&spans, &t.font, t.size_pt * PT_TO_MM, w, h, t.wrap, t.shrink, spacing, 3.0 * PT_TO_MM);
             if t.inverse {
                 let _ = write!(s, r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#, n(x), n(y), n(w), n(h), esc(&t.color));
@@ -328,37 +332,14 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
                 VAlign::Bottom => y + h - block,
             };
             let color = if t.inverse { "#ffffff".to_string() } else { t.color.clone() };
-            let _ = write!(
-                s,
-                r#"<text font-family="{}, Helvetica, Arial, sans-serif" font-size="{}" font-weight="{}" font-style="{}" fill="{}" text-anchor="{}" xml:space="preserve">"#,
-                esc(&t.font), n(size),
-                if t.bold { "bold" } else { "normal" },
-                if t.italic { "italic" } else { "normal" },
-                esc(&color), anchor
-            );
-            // One positioned <tspan> per line (first baseline at roughly the
-            // cap height), with a styled <tspan> per span inside it.
+            let style = Style { font: &t.font, size, bold: t.bold, italic: t.italic, color: &color };
+            text_open(s, &style, anchor);
             for (i, line) in lines.iter().enumerate() {
-                let by = top + size * 0.8 + i as f64 * size * spacing;
-                let _ = write!(s, r#"<tspan x="{}" y="{}">"#, n(tx), n(by));
-                for sp in &line.spans {
-                    if sp.bold == t.bold && sp.italic == t.italic && !sp.underline {
-                        s.push_str(&esc(&sp.text));
-                    } else {
-                        let _ = write!(
-                            s,
-                            r#"<tspan font-weight="{}" font-style="{}"{}>{}</tspan>"#,
-                            if sp.bold { "bold" } else { "normal" },
-                            if sp.italic { "italic" } else { "normal" },
-                            if sp.underline { r#" text-decoration="underline""# } else { "" },
-                            esc(&sp.text)
-                        );
-                    }
-                }
-                s.push_str("</tspan>");
+                text_line(s, &style, tx, top + size * 0.8 + i as f64 * size * spacing, line);
             }
             s.push_str("</text>");
         }
+        Kind::Table(t) => table(o, t, values, s, info),
         Kind::Rect(sh) => {
             let _ = write!(
                 s,
@@ -455,6 +436,213 @@ fn render_object(o: &Object, values: &HashMap<String, String>, dpi: u32, s: &mut
 }
 
 /// Stretch path data from its 100 x 100 square over a box.
+/// How a run of text looks.
+struct Style<'a> {
+    font: &'a str,
+    /// Font size in mm.
+    size: f64,
+    bold: bool,
+    italic: bool,
+    color: &'a str,
+}
+
+fn text_open(s: &mut String, st: &Style, anchor: &str) {
+    let _ = write!(
+        s,
+        r#"<text font-family="{}, Helvetica, Arial, sans-serif" font-size="{}" font-weight="{}" font-style="{}" fill="{}" text-anchor="{}" xml:space="preserve">"#,
+        esc(st.font), n(st.size),
+        if st.bold { "bold" } else { "normal" },
+        if st.italic { "italic" } else { "normal" },
+        esc(st.color), anchor
+    );
+}
+
+/// One positioned `<tspan>` for a line (`y` is its baseline), with a styled
+/// `<tspan>` inside it for each span that differs from the rest.
+fn text_line(s: &mut String, st: &Style, x: f64, y: f64, line: &text::Line) {
+    let _ = write!(s, r#"<tspan x="{}" y="{}">"#, n(x), n(y));
+    for sp in &line.spans {
+        if sp.bold == st.bold && sp.italic == st.italic && !sp.underline {
+            s.push_str(&esc(&sp.text));
+        } else {
+            let _ = write!(
+                s,
+                r#"<tspan font-weight="{}" font-style="{}"{}>{}</tspan>"#,
+                if sp.bold { "bold" } else { "normal" },
+                if sp.italic { "italic" } else { "normal" },
+                if sp.underline { r#" text-decoration="underline""# } else { "" },
+                esc(&sp.text)
+            );
+        }
+    }
+    s.push_str("</tspan>");
+}
+
+/// A text of which each line is an item with a bullet, dash or number.
+/// Lines that wrap are indented under their own text.
+fn list_text(o: &Object, t: &Text, values: &HashMap<String, String>, spacing: f64, s: &mut String, info: &mut Info) {
+    let (x, y, w, h) = (o.x_mm, o.y_mm, o.w_mm, o.h_mm);
+    let mut count = 0;
+    let items: Vec<(String, Vec<text::Span>)> = t
+        .text
+        .split('\n')
+        .map(|line| {
+            let spans: Vec<text::Span> = if t.rich {
+                text::parse_rich(line, t.bold, t.italic).into_iter().map(|sp| text::Span { text: fill(&sp.text, values), ..sp }).collect()
+            } else {
+                vec![text::Span { text: fill(line, values), bold: t.bold, italic: t.italic, underline: false }]
+            };
+            // An empty line is a gap, not an item.
+            let mark = if spans.iter().all(|sp| sp.text.trim().is_empty()) {
+                String::new()
+            } else {
+                count += 1;
+                match t.list.as_str() {
+                    "number" => format!("{count}."),
+                    "dash" => "\u{2013}".into(),
+                    _ => "\u{2022}".into(),
+                }
+            };
+            (mark, spans)
+        })
+        .collect();
+    let widest_mark = if t.list == "number" { format!("{count}.") } else { "\u{2013}".to_string() };
+    let at = |size: f64| {
+        let indent = text::measure(&t.font, t.bold, t.italic, size, &widest_mark) + size * 0.45;
+        let lines: Vec<Vec<text::Line>> = items.iter().map(|(_, sp)| text::layout(sp, &t.font, size, t.wrap.then_some((w - indent).max(size)))).collect();
+        (indent, lines)
+    };
+    let fits = |size: f64, indent: f64, lines: &[Vec<text::Line>]| {
+        let count: usize = lines.iter().map(|l| l.len()).sum();
+        lines.iter().flatten().all(|l| l.width <= w - indent + 0.05) && text::block_height(count, size, spacing) <= h + 0.05
+    };
+    let (mut size, min) = (t.size_pt * PT_TO_MM, 3.0 * PT_TO_MM);
+    let (mut indent, mut lines) = at(size);
+    while t.shrink && size > min && !fits(size, indent, &lines) {
+        size = (size * 0.94).max(min);
+        (indent, lines) = at(size);
+    }
+    let total: usize = lines.iter().map(|l| l.len()).sum();
+    let block = text::block_height(total, size, spacing);
+    if !fits(size, indent, &lines) {
+        let widest = lines.iter().flatten().map(|l| l.width).fold(0.0, f64::max) + indent;
+        info.warnings.push(format!("text needs {} x {} mm, its box is {} x {} mm", n1(widest), n1(block), n1(w), n1(h)));
+    }
+    if t.inverse {
+        let _ = write!(s, r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#, n(x), n(y), n(w), n(h), esc(&t.color));
+    }
+    let top = match t.valign {
+        VAlign::Top => y,
+        VAlign::Middle => y + (h - block) / 2.0,
+        VAlign::Bottom => y + h - block,
+    };
+    let color = if t.inverse { "#ffffff".to_string() } else { t.color.clone() };
+    let style = Style { font: &t.font, size, bold: t.bold, italic: t.italic, color: &color };
+    text_open(s, &style, "start");
+    let mut row = 0;
+    for ((mark, _), item) in items.iter().zip(&lines) {
+        for (i, line) in item.iter().enumerate() {
+            let by = top + size * 0.8 + row as f64 * size * spacing;
+            if i == 0 && !mark.is_empty() {
+                let _ = write!(s, r#"<tspan x="{}" y="{}">{}</tspan>"#, n(x), n(by), esc(mark));
+            }
+            text_line(s, &style, x + indent, by, line);
+            row += 1;
+        }
+    }
+    s.push_str("</text>");
+}
+
+/// A grid of text cells. Each row is as tall as its tallest cell; height
+/// that is left over is shared between the rows.
+fn table(o: &Object, t: &Table, values: &HashMap<String, String>, s: &mut String, info: &mut Info) {
+    let (x, y, w, h) = (o.x_mm, o.y_mm, o.w_mm, o.h_mm);
+    let cols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    if cols == 0 {
+        return;
+    }
+    let shares: Vec<f64> = (0..cols).map(|i| t.col_widths.get(i).copied().filter(|v| *v > 0.0).unwrap_or(1.0)).collect();
+    let whole: f64 = shares.iter().sum();
+    let widths: Vec<f64> = shares.iter().map(|v| v / whole * w).collect();
+    let (size, pad, spacing) = (t.size_pt * PT_TO_MM, t.pad_mm.max(0.0), 1.2);
+    let head = |r: usize| t.header && r == 0;
+
+    // Lay out every cell, to know how tall the rows are.
+    let mut cells: Vec<Vec<(f64, Vec<text::Line>)>> = Vec::new();
+    let mut tight = false;
+    for (r, row) in t.rows.iter().enumerate() {
+        let mut out = Vec::new();
+        for c in 0..cols {
+            let template = row.get(c).map(String::as_str).unwrap_or("");
+            missing(template, values, info);
+            let spans = [text::Span { text: fill(template, values), bold: head(r), italic: false, underline: false }];
+            let inner = (widths[c] - 2.0 * pad).max(0.1);
+            let (sz, lines) = text::fit(&spans, &t.font, size, inner, f64::MAX, t.wrap, t.shrink, spacing, 3.0 * PT_TO_MM);
+            tight |= lines.iter().any(|l| l.width > inner + sz * 0.1);
+            out.push((sz, lines));
+        }
+        cells.push(out);
+    }
+    let natural: Vec<f64> = cells.iter().map(|row| row.iter().map(|(sz, l)| text::block_height(l.len().max(1), *sz, spacing)).fold(0.0, f64::max) + 2.0 * pad).collect();
+    let need: f64 = natural.iter().sum();
+    let extra = ((h - need) / natural.len() as f64).max(0.0);
+    let heights: Vec<f64> = natural.iter().map(|v| v + extra).collect();
+    if need > h + 0.05 {
+        info.warnings.push(format!("the table needs {} mm of height, its box is {} mm", n1(need), n1(h)));
+    }
+    if tight {
+        info.warnings.push("text in the table is wider than its column".into());
+    }
+
+    if head(0) && !t.header_fill.is_empty() {
+        let _ = write!(s, r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#, n(x), n(y), n(w), n(heights[0]), esc(&t.header_fill));
+    }
+    let mut top = y;
+    for (r, row) in cells.iter().enumerate() {
+        let mut left = x;
+        for (c, (sz, lines)) in row.iter().enumerate() {
+            let (anchor, tx) = match t.aligns.get(c).copied().unwrap_or_default() {
+                Align::Left => ("start", left + pad),
+                Align::Center => ("middle", left + widths[c] / 2.0),
+                Align::Right => ("end", left + widths[c] - pad),
+            };
+            if lines.iter().any(|l| !l.spans.is_empty()) {
+                let color = if head(r) && !t.header_fill.is_empty() { "#ffffff" } else { t.color.as_str() };
+                let style = Style { font: &t.font, size: *sz, bold: head(r), italic: false, color };
+                let first = top + (heights[r] - text::block_height(lines.len(), *sz, spacing)) / 2.0 + sz * 0.8;
+                text_open(s, &style, anchor);
+                for (i, line) in lines.iter().enumerate() {
+                    text_line(s, &style, tx, first + i as f64 * sz * spacing, line);
+                }
+                s.push_str("</text>");
+            }
+            left += widths[c];
+        }
+        top += heights[r];
+    }
+
+    // The lines, as one path.
+    if t.line_mm > 0.0 && t.grid != "none" {
+        let total: f64 = heights.iter().sum();
+        let mut d = format!("M{} {}h{}v{}h{}z", n(x), n(y), n(w), n(total), n(-w));
+        if t.grid == "all" || t.grid == "rows" {
+            let mut at = y;
+            for hgt in &heights[..heights.len() - 1] {
+                at += hgt;
+                let _ = write!(d, "M{} {}h{}", n(x), n(at), n(w));
+            }
+        }
+        if t.grid == "all" {
+            let mut at = x;
+            for wd in &widths[..cols - 1] {
+                at += wd;
+                let _ = write!(d, "M{} {}v{}", n(at), n(y), n(total));
+            }
+        }
+        let _ = write!(s, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="{}"/>"#, esc(&t.color), n(t.line_mm));
+    }
+}
+
 fn place_path(d: &str, x: f64, y: f64, w: f64, h: f64) -> Result<String, String> {
     let mut out = String::with_capacity(d.len() * 2);
     let mut rest = d.trim_start();
@@ -568,13 +756,18 @@ pub fn image_file(path: &str) -> Result<String, String> {
         "svg" => "image/svg+xml",
         "gif" => "image/gif",
         "webp" => "image/webp",
-        _ => return Err(format!("Picture '{path}': use a PNG, JPEG, SVG, GIF or WebP file")),
+        "pdf" => "",
+        _ => return Err(format!("Picture '{path}': use a PNG, JPEG, SVG, GIF, WebP or PDF file")),
     };
     let meta = std::fs::metadata(path).map_err(|e| format!("Picture '{path}': {e}"))?;
     if meta.len() > 20 * 1024 * 1024 {
         return Err(format!("Picture '{path}' is larger than 20 MB"));
     }
     let data = std::fs::read(path).map_err(|e| format!("Picture '{path}': {e}"))?;
+    if mime.is_empty() {
+        // The first page of a PDF.
+        return crate::pdf_in::page(data, 1).map(|p| p.data_uri).map_err(|e| format!("Picture '{path}': {e}"));
+    }
     Ok(format!("data:{mime};base64,{}", base64(&data)))
 }
 
@@ -598,6 +791,48 @@ fn fill_attr(f: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_and_tables() {
+        let vals: HashMap<String, String> = [("qty".to_string(), "12".to_string())].into();
+        let render = |kind: Kind, w: f64, h: f64| {
+            let l = Label { objects: vec![Object { id: "o".into(), x_mm: 2.0, y_mm: 2.0, w_mm: w, h_mm: h, kind, ..Default::default() }], ..Default::default() };
+            let r = render_full(&l, &vals, &RenderOptions::default());
+            (r.svg, r.warnings)
+        };
+        // A list: one mark for each item, wrapped lines go under the text, an empty line is a gap.
+        let list = |list: &str, text: &str, w: f64, h: f64| render(Kind::Text(Text { text: text.into(), size_pt: 8.0, wrap: true, list: list.into(), ..Default::default() }), w, h);
+        let (svg, warn) = list("bullet", "Wear gloves\nKeep away from heat and from open flames\n\nQty {qty}", 30.0, 20.0);
+        assert_eq!((svg.matches('\u{2022}').count(), warn.len()), (3, 0), "{warn:?}");
+        assert!(svg.contains(">Qty 12<") && svg.matches("<tspan x=").count() >= 3 + 4);
+        let xs: Vec<&str> = svg.split("<tspan x=\"").skip(1).map(|t| t.split('"').next().unwrap()).collect();
+        assert_eq!(xs[0], "2", "the mark is at the left edge");
+        assert!(xs.iter().all(|v| *v == "2" || *v == xs[1]) && xs.iter().filter(|v| **v == "2").count() == 3 && xs[1].parse::<f64>().unwrap() > 3.0, "every line of text is indented alike: {xs:?}");
+        let (svg, _) = list("number", "a\nb\nc", 30.0, 20.0);
+        assert!(svg.contains(">1.<") && svg.contains(">3.<") && !svg.contains(">4.<"));
+        assert!(list("dash", "a", 30.0, 20.0).0.contains('\u{2013}'));
+        assert!(list("bullet", "one\ntwo\nthree\nfour", 30.0, 6.0).1[0].contains("text needs"));
+
+        // A table: cells are filled in, the heading is bold, rows share the height.
+        let rows = vec![vec!["Item".to_string(), "Qty".to_string()], vec!["Bolt M6 x 20 stainless".to_string(), "{qty}".to_string()], vec!["Nut".to_string()]];
+        let t = Table { rows, col_widths: vec![3.0, 1.0], aligns: vec![Align::Left, Align::Right], ..Default::default() };
+        let (svg, warn) = render(Kind::Table(t.clone()), 40.0, 18.0);
+        assert!(warn.is_empty(), "{warn:?}");
+        assert!(svg.contains(r##"font-weight="bold" font-style="normal" fill="#000000" text-anchor="start" xml:space="preserve"><tspan x="2.8""##) && svg.contains(">Item<"));
+        assert!(svg.contains(r#"text-anchor="end""#) && svg.contains(">12<"));
+        // Frame, two lines between the rows, one between the columns at 3/4 of the width.
+        let d = svg.split("<path d=\"").nth(1).unwrap().split('"').next().unwrap();
+        assert_eq!((d.matches('M').count(), d.contains("M32 2v18")), (4, true), "{d}");
+        // The lines to draw, and a heading with a fill has white text.
+        let lines = |grid: &str| render(Kind::Table(Table { grid: grid.into(), ..t.clone() }), 40.0, 18.0).0.split("<path d=\"").nth(1).map(|d| d.split('"').next().unwrap().matches('M').count());
+        assert_eq!((lines("rows"), lines("outer"), lines("none")), (Some(3), Some(1), None));
+        let (svg, _) = render(Kind::Table(Table { header_fill: "#000000".into(), ..t.clone() }), 40.0, 18.0);
+        assert!(svg.contains(r##"fill="#000000"/><text"##) && svg.contains(r##"fill="#ffffff" text-anchor="start""##));
+        // Too little room is said.
+        assert!(render(Kind::Table(t.clone()), 40.0, 6.0).1[0].contains("the table needs"));
+        assert!(render(Kind::Table(Table { wrap: false, ..t.clone() }), 12.0, 18.0).1.iter().any(|w| w.contains("wider than its column")));
+        assert!(render(Kind::Table(Table { rows: vec![vec!["{nope}".into()]], ..t }), 40.0, 18.0).1[0].contains("{nope}"));
+    }
 
     #[test]
     fn fill_variables() {

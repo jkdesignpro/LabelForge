@@ -259,6 +259,58 @@ pub enum Kind {
         #[serde(default)]
         path: String,
     },
+    Table(Table),
+}
+
+/// A grid of text cells that fills the object's box. Rows are as tall as
+/// their text needs; what is left over is shared between them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Table {
+    /// The text of each cell, row by row. `{name}` works as in a text.
+    pub rows: Vec<Vec<String>>,
+    /// Width of each column as a share of the whole, e.g. `[2, 1, 1]`.
+    /// Columns without a number get 1.
+    pub col_widths: Vec<f64>,
+    /// `left`, `center` or `right` for each column; left when not given.
+    pub aligns: Vec<Align>,
+    pub font: String,
+    pub size_pt: f64,
+    pub color: String,
+    /// The first row is a heading, in bold.
+    pub header: bool,
+    /// Fill of the heading row; its text is then white. Empty = none.
+    pub header_fill: String,
+    /// Lines to draw: `all`, `rows` (between rows, and the frame), `outer`
+    /// (the frame only) or `none`.
+    pub grid: String,
+    pub line_mm: f64,
+    /// Space between the lines and the text.
+    pub pad_mm: f64,
+    /// Break the text of a cell into lines to fit its column.
+    pub wrap: bool,
+    /// Make the text of a cell smaller until it fits its column.
+    pub shrink: bool,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Table {
+            rows: vec![vec!["Item".into(), "Qty".into()], vec!["".into(), "".into()], vec!["".into(), "".into()]],
+            col_widths: vec![],
+            aligns: vec![],
+            font: "Helvetica".into(),
+            size_pt: 8.0,
+            color: "#000000".into(),
+            header: true,
+            header_fill: String::new(),
+            grid: "all".into(),
+            line_mm: 0.25,
+            pad_mm: 0.8,
+            wrap: true,
+            shrink: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -296,6 +348,9 @@ pub struct Text {
     /// over the top), `bottom` (reads left to right along the bottom) or
     /// empty for straight text. For round labels and valve tags.
     pub curve: String,
+    /// Each line is an item of a list: `bullet`, `dash` or `number`
+    /// (1. 2. 3.). Lines that wrap are indented. Empty = plain text.
+    pub list: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -324,6 +379,7 @@ impl Default for Text {
             line_spacing: 1.2,
             valign: VAlign::Top,
             curve: String::new(),
+            list: String::new(),
         }
     }
 }

@@ -151,6 +151,9 @@ button.tiny.set { color: #fff; background: #5a564d; border-color: #5a564d; }
 /* What is not for this person. */
 body[data-role=operator] [data-need], body[data-role=designer] [data-need=admin], body[data-role=approver] [data-need=admin] { display: none; }
 #userbtn { font-weight: 600; }
+#pdfview { background: #fff; border: 1px solid var(--line); padding: 6px; margin-bottom: 8px; text-align: center; }
+#pdfview img { max-width: 420px; max-height: 320px; }
+#pdfpage { width: 70px; flex: none; }
 .toolbar button, .toolbar select { padding-left: 7px; padding-right: 7px; }
 .toolbar .brand { margin-right: 4px; }
 #userlist .rule { grid-template-columns: minmax(0, 1fr) auto; }
