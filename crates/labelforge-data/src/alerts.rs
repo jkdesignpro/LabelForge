@@ -172,6 +172,12 @@ pub(crate) mod tests {
         }
     }
 
+    /// A long header, such as a subject with a long computer name in it,
+    /// comes over two lines: put it back on one.
+    fn unfold(said: String) -> String {
+        said.replace("\n ", " ")
+    }
+
     /// A mail server that takes one message and keeps what the client said.
     pub(crate) fn server() -> (u16, std::thread::JoinHandle<String>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -179,7 +185,7 @@ pub(crate) mod tests {
         let h = std::thread::spawn(move || {
             let mut said = String::new();
             talk(&mut l.accept().unwrap().0, &mut said, false);
-            said
+            unfold(said)
         });
         (port, h)
     }
@@ -208,7 +214,7 @@ pub(crate) mod tests {
                 }
                 talk_on(&mut s, &mut said, from_start);
             }
-            said
+            unfold(said)
         });
         (port, made.cert.pem(), h)
     }

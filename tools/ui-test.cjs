@@ -357,8 +357,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await p.press('[data-mail=to]', 'Tab');
     await p.click('#mailtest');
     await p.waitForSelector('#mailmsg.ok:has-text("Sent to dan@shop.example")');
-    assert.match(mails[0], /Subject: LabelForge on .*: test/);
-    assert.match(mails[0], /To: dan@shop.example, eve@shop.example/);
+    // A long header goes over two lines.
+    const unfold = (m) => m.replace(/\n[ \t]+/g, ' ');
+    assert.match(unfold(mails[0]), /Subject: LabelForge on .*: test/);
+    assert.match(unfold(mails[0]), /To: dan@shop.example, eve@shop.example/);
     await p.check('[data-mail=on]');
     await p.click('#setsave');
     await p.waitForSelector('#seterr:has-text("choose at least one thing")');
@@ -429,8 +431,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await shot('backup-printed');
     assert.equal(printed.match(/\^XA/g).length, 1);
     for (let i = 0; i < 30 && mails.length < 2; i++) await wait(100);
-    assert.match(mails[1], /Subject: LabelForge on .*: Line 2 could not print, its backup printer did/);
-    assert.match(mails[1], /'Asset tag' for Line 2: 1 label printed/);
+    assert.match(unfold(mails[1]), /Subject: LabelForge on .*: Line 2 could not print, its backup printer did/);
+    assert.match(unfold(mails[1]), /'Asset tag' for Line 2: 1 label printed/);
 
     // Without the backup it waits again; it can be removed,
     await p.click('[data-act=printers]');
