@@ -71,12 +71,15 @@ pub struct Route {
     pub notice: Tell,
     /// Reads a scale of this computer; `None` = it has none.
     pub weigh: Option<api::Weigh>,
+    /// Reads the data source of a label with the connections of this
+    /// computer; `None` = it cannot.
+    pub records: Option<crate::records::Read>,
 }
 
 impl Route {
     /// Prints, and nothing else: no backup printers, no queue.
     pub fn plain(history: &Path) -> Route {
-        Route { history: history.into(), queue: PathBuf::new(), find: Arc::new(|_| None), notice: Arc::new(|_| {}), weigh: None }
+        Route { history: history.into(), queue: PathBuf::new(), find: Arc::new(|_| None), notice: Arc::new(|_| {}), weigh: None, records: None }
     }
 }
 
@@ -390,6 +393,7 @@ mod tests {
                 find: Arc::new(move |n| printers.lock().unwrap().iter().find(|p| p.name == n).cloned()),
                 notice: Arc::new(move |n| notices.lock().unwrap().push(n.clone())),
                 weigh: None,
+                records: None,
             }
         }
 

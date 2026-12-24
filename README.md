@@ -13,7 +13,7 @@ feature list and roadmap.
 
 Licence: [GNU AGPL v3 or later](LICENSE).
 
-## What works in 0.12
+## What works in 0.13
 
 - **Labels**: any size, corner radius, printer dpi; roll sizes and A4/Letter
   sheet stock (several labels per page, skip used positions); 20 templates to
@@ -74,7 +74,8 @@ Licence: [GNU AGPL v3 or later](LICENSE).
   more labels with the answers; see [docs/FORMS.md](docs/FORMS.md).
 - **Phone or browser**: a page served by LabelForge prints the labels and
   forms from a phone, a tablet or another computer on the same network, with
-  nothing to install; see [docs/PHONE.md](docs/PHONE.md).
+  nothing to install. A label with a data source finds its record by a scan
+  or by typing; see [docs/PHONE.md](docs/PHONE.md).
 - **Scales**: a weight from a scale on the network or a serial port goes
   onto the label, with a Weigh button or by itself when the label prints;
   see [docs/SCALES.md](docs/SCALES.md).

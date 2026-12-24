@@ -59,6 +59,13 @@ quantity); a label that is not a multiple of 8 dots high, a single dot, and a
 label longer than one picture may be. Not tried: a real SATO or Honeywell
 printer.
 
+0.13 adds: finding a record as a scan or as typed, records kept and read
+again, the page for phones with a label that has a data source: the record's
+quantity times how many, nothing printed without a record, with a quantity
+of 0, or with a record that is not in the data any more. The interface test
+does it with a CSV file; a database or Odoo behind the phone page is not
+tried.
+
 ### The Windows parts on Linux
 
 With `mingw-w64` and `wine` the Windows printing code runs without Windows

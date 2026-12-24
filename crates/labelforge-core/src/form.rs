@@ -307,9 +307,6 @@ pub fn named(offer: &Offer, name: &str) -> Result<Form, String> {
 pub fn of_label(offer: &Offer, name: &str) -> Result<Form, String> {
     let item = remote::label_file(offer, name)?;
     let (label, _) = crate::versions::for_print(offer.labels_dir.as_deref(), Path::new(&item.path), offer.approval)?;
-    if label.data_source.as_ref().is_some_and(|d| !d.kind.is_empty()) {
-        return Err(format!("'{}' takes its values from a data source. Print it at the computer: records cannot be chosen here yet", item.name));
-    }
     let fields = label
         .variables
         .iter()
@@ -334,6 +331,20 @@ pub fn of_label(offer: &Offer, name: &str) -> Result<Form, String> {
     Ok(Form { schema: SCHEMA_VERSION, name: item.name.clone(), labels: vec![Part { label: full, ..Default::default() }], fields, columns: 1, ask_quantity: true, ..Default::default() })
 }
 
+/// The record of its data source that a label on its own prints.
+#[derive(Debug, Clone, Default)]
+pub struct Record {
+    pub values: HashMap<String, String>,
+    pub copies: u32,
+}
+
+/// The data source of a label of the labels folder, if it has one.
+pub fn source_of(offer: &Offer, name: &str) -> Result<Option<crate::DataSource>, String> {
+    let item = remote::label_file(offer, name)?;
+    let (label, _) = crate::versions::for_print(offer.labels_dir.as_deref(), Path::new(&item.path), offer.approval)?;
+    Ok(label.data_source.filter(|d| !d.kind.is_empty()))
+}
+
 pub fn read(path: &Path) -> Result<Form, String> {
     Form::from_json(&std::fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?)
 }
@@ -356,9 +367,14 @@ fn label_of(offer: &Offer, name: &str, values: &HashMap<String, String>) -> Resu
 
 /// What the form would print with these answers: every label that applies,
 /// drawn, with what is wrong. The first entry's errors include the problems
-/// of the answers themselves.
-pub fn preview(offer: &Offer, form: &Form, given: &HashMap<String, String>, quantity: u32) -> Vec<Shown> {
+/// of the answers themselves. `record` is the record of the data source of
+/// a label on its own, or why there is none.
+pub fn preview(offer: &Offer, form: &Form, given: &HashMap<String, String>, quantity: u32, record: Result<Option<&Record>, String>) -> Vec<Shown> {
     let (values, mut problems) = form.answers(given, false);
+    let record = record.unwrap_or_else(|e| {
+        problems.push(e);
+        None
+    });
     let plan = match form.plan(&values, quantity) {
         Ok(p) => p,
         Err(e) => {
@@ -371,13 +387,14 @@ pub fn preview(offer: &Offer, form: &Form, given: &HashMap<String, String>, quan
         .into_iter()
         .map(|(part, copies)| {
             let file = part.label.trim();
+            let copies = record.map_or(copies, |r| r.copies);
             // For the person: without the folder.
             let name = file.rsplit('/').next().unwrap_or(file).to_string();
             match label_of(offer, file, &values) {
                 Err(e) => Shown { label: name, copies, svg: String::new(), errors: vec![e] },
                 Ok((label, inputs)) => {
                     let counters = api::peek_counters(&offer.counter_dir, &label).unwrap_or_default();
-                    let r = api::render(RenderRequest { label, inputs, counters, index: 0, outline: false, record: HashMap::new(), at: None, cut_lines: false, part: String::new() });
+                    let r = api::render(RenderRequest { label, inputs, counters, index: 0, outline: false, record: record.map(|r| r.values.clone()).unwrap_or_default(), at: None, cut_lines: false, part: String::new() });
                     // With an answer missing, the label would only say the same again.
                     Shown { label: name, copies, svg: r.svg, errors: if answers_wrong { Vec::new() } else { r.errors } }
                 }
@@ -397,7 +414,8 @@ pub fn preview(offer: &Offer, form: &Form, given: &HashMap<String, String>, quan
 /// Print a form: weigh, check the answers, check every label, then print
 /// them one after the other. `printer` is the one the person chose; the
 /// form's own choice wins.
-pub fn print(offer: &Offer, form: &Form, given: &HashMap<String, String>, quantity: u32, printer: &str, by: &str) -> Result<Done, String> {
+pub fn print(offer: &Offer, form: &Form, given: &HashMap<String, String>, quantity: u32, printer: &str, by: &str, record: Result<Option<&Record>, String>) -> Result<Done, String> {
+    let records: Vec<api::RunRecord> = record?.iter().map(|r| api::RunRecord { values: r.values.clone(), copies: r.copies }).collect();
     let mut given = given.clone();
     form.weigh(&mut given, offer)?;
     let (values, problems) = form.answers(&given, true);
@@ -412,7 +430,7 @@ pub fn print(offer: &Offer, form: &Form, given: &HashMap<String, String>, quanti
         .iter()
         .map(|(part, copies)| {
             let on = [part.printer.trim(), form.printer.trim(), printer.trim()].into_iter().find(|p| !p.is_empty()).unwrap_or("");
-            Ticket { label: part.label.trim().into(), printer: on.into(), quantity: *copies, values: values.clone(), by: by.into(), ..Default::default() }
+            Ticket { label: part.label.trim().into(), printer: on.into(), quantity: *copies, values: values.clone(), records: records.clone(), by: by.into() }
         })
         .collect();
     // Everything must be right before the first label comes out.
@@ -421,7 +439,7 @@ pub fn print(offer: &Offer, form: &Form, given: &HashMap<String, String>, quanti
         printers.push(printer_for(offer, &t.printer)?);
         let (label, inputs) = label_of(offer, &t.label, &t.values)?;
         let counters = api::peek_counters(&offer.counter_dir, &label)?;
-        api::render_run(&api::RunRequest { label, inputs, quantity: t.quantity, counters, ..Default::default() }).map_err(|e| format!("{}: {e}", t.label))?;
+        api::render_run(&api::RunRequest { label, inputs, quantity: t.quantity, records: t.records.clone(), counters, ..Default::default() }).map_err(|e| format!("{}: {e}", t.label))?;
     }
     let mut records: Vec<PrintRecord> = Vec::new();
     for (t, printer) in tickets.iter().zip(printers) {

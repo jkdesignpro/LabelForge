@@ -2,6 +2,27 @@
 
 All notable changes to LabelForge. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.13.0] - 2026-12-24
+
+Labels with a data source on the page for phones.
+
+### Added
+- **Find a record on the phone**: a label that takes its values from a
+  spreadsheet, a database or Odoo now prints from the page for phones and
+  browsers. Scan or type to find the record; an exact value is taken at
+  once, otherwise the first eight matches are shown to choose from. The
+  picture shows the label with the record, and *How many* is multiplied by
+  the quantity column. After the print the page is ready for the next scan.
+- The data is read by the computer that shares its printers, with its own
+  connections, when the label is opened and again after two minutes. A
+  record is printed only when it is in the data at that moment.
+- Request for programs: `/api/screen/find`; `"record"` in
+  `/api/screen/preview` and `/api/screen/print`. See docs/PHONE.md.
+
+### Not in this version
+- A whole list or a range of records from the phone: one record at a time.
+- Forms with a data source.
+
 ## [0.12.0] - 2026-12-24
 
 SATO and Honeywell printers.

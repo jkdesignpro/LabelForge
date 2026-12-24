@@ -84,22 +84,7 @@ pub fn test_connection(conn: &Connection) -> Result<String, String> {
     load(&src, Some(conn)).map(|_| format!("Connected to {}", if conn.name.is_empty() { &conn.kind } else { &conn.name }))
 }
 
-/// Labels per record: the quantity column's value (when set) times `copies`.
-pub fn copies(columns: &[String], row: &[String], quantity_column: &str, copies: u32) -> Result<u32, String> {
-    if quantity_column.trim().is_empty() {
-        return Ok(copies);
-    }
-    let i = columns.iter().position(|c| c == quantity_column.trim()).ok_or_else(|| format!("Quantity column '{quantity_column}' not found"))?;
-    let v = row.get(i).map(|s| s.trim()).unwrap_or("");
-    if v.is_empty() {
-        return Ok(0);
-    }
-    let n: f64 = v.replace(',', ".").parse().map_err(|_| format!("Quantity '{v}' is not a number"))?;
-    if !(0.0..=100_000.0).contains(&n) {
-        return Err(format!("Quantity {v} is out of range"));
-    }
-    Ok((n.round() as u32).saturating_mul(copies))
-}
+pub use labelforge_core::records::copies;
 
 /// Read a data source. `conn` is required for database and Odoo kinds.
 pub fn load(src: &DataSource, conn: Option<&Connection>) -> Result<Table, String> {

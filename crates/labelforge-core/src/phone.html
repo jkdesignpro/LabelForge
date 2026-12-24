@@ -28,6 +28,9 @@
   h4 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   .hint, .note { color: var(--muted); font-size: 15px; margin: 4px 0 12px; }
   .list button { display: block; width: 100%; text-align: left; margin-bottom: 6px; padding: 13px 12px; }
+  #found { margin: -6px 0 12px; }
+  #found button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .found { margin: 0; padding: 11px 12px; border-left: 5px solid var(--ok); background: #fff; font-size: 18px; color: var(--ink); overflow-wrap: anywhere; }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; }
   .ffields { display: grid; gap: 0 14px; align-items: start; }
   .field { margin-bottom: 12px; }
@@ -183,15 +186,19 @@ async function openScreen(which) {
   $('#where').textContent = form.name;
   const cols = Math.min(3, Math.max(1, form.columns || 1));
   const last = keep.get('printer');
+  // A label with a data source: the record is found first, by a scan or by typing.
+  const find = form.find;
   main.innerHTML = `<h1>${esc(form.name)}</h1>${form.note ? `<p class="note">${esc(form.note)}</p>` : ''}<div class="cols"><form id="job" autocomplete="off">
+      ${find ? `<label>Scan or type to find the record <input id="scan" type="search" enterkeyhint="search" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${esc(find.columns.slice(0, 3).join(', '))}…"></label><div id="found" class="list"><p class="hint">${find.records} record${find.records === 1 ? '' : 's'}</p></div>` : ''}
       <div class="ffields" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr))">${form.fields.map(fieldHtml).join('')}</div>
       ${form.ask_quantity ? '<label>How many <span class="qty"><button type="button" data-q="-1">−</button><input id="qty" type="number" min="1" max="10000" value="1"><button type="button" data-q="1">+</button></span></label>' : ''}
       ${form.printer ? '' : `<label>Printer <select id="printer">${printers.map((p) => `<option ${p === last ? 'selected' : ''}>${esc(p)}</option>`).join('') || '<option value="">No printer is set up on the computer</option>'}</select></label>`}
       <button class="go" id="go">Print</button></form><div id="prev"></div></div>`;
   const el = $('#job'), go = $('#go');
   const quantity = () => (form.ask_quantity ? Math.max(1, parseInt($('#qty').value, 10) || 1) : 1);
-  const ask = () => ({ ...which, values: values(el), quantity: quantity() });
-  let seq = 0, timer = 0;
+  let record = null;
+  const ask = () => ({ ...which, values: values(el), quantity: quantity(), ...(find && record ? { record } : {}) });
+  let seq = 0, timer = 0, fseq = 0, ftimer = 0;
   async function preview(quiet = false) {
     const s = ++seq;
     try {
@@ -205,7 +212,35 @@ async function openScreen(which) {
   }
   // Not a request for every letter that is typed.
   const soon = () => { clearTimeout(timer); timer = setTimeout(preview, 300); };
-  el.addEventListener('input', soon);
+  const line = (row) => esc(row.filter((v) => v !== '').slice(0, 5).join('  ·  '));
+  function choose(row) {
+    record = row;
+    $('#found').innerHTML = `<p class="found">${line(row)}</p>`;
+    say('');
+    return preview();
+  }
+  /** Look for the record. With Enter, as a scanner sends it, one match is taken. */
+  async function look(enter) {
+    clearTimeout(ftimer);
+    const s = ++fseq, text = $('#scan').value.trim();
+    if (!text) { record = null; $('#found').innerHTML = ''; preview(true); return false; }
+    try {
+      const f = await api('POST', '/api/screen/find', { ...which, text });
+      if (s !== fseq || !el.isConnected) return false;
+      if (f.one || (enter && f.total === 1)) { await choose(f.hits[0]); return true; }
+      record = null;
+      $('#found').innerHTML = f.hits.map((r, i) => `<button type="button" data-row="${i}">${line(r)}</button>`).join('') + (f.total > f.hits.length ? `<p class="hint">and ${f.total - f.hits.length} more. Type more to narrow it down.</p>` : '') + (f.total ? '' : `<p class="hint">Nothing found for ${esc(text)}</p>`);
+      for (const b of $$('#found [data-row]')) b.onclick = () => choose(f.hits[+b.dataset.row]);
+      if (enter) say(f.total ? `${f.total} records match. Choose one.` : `Nothing found for ${text}`, 'err');
+      preview(true);
+    } catch (e) { if (s === fseq && el.isConnected) say(why(e), 'err'); }
+    return false;
+  }
+  el.addEventListener('input', (e) => {
+    if (e.target.id !== 'scan') return soon();
+    clearTimeout(ftimer);
+    ftimer = setTimeout(() => look(false), 250);
+  });
   el.addEventListener('click', async (e) => {
     const t = e.target;
     if (t.dataset.q) { $('#qty').value = Math.max(1, (parseInt($('#qty').value, 10) || 1) + +t.dataset.q); soon(); }
@@ -223,6 +258,10 @@ async function openScreen(which) {
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.target === go) return;
     e.preventDefault();
+    if (e.target.id === 'scan') {
+      look(true).then((found) => { if (found) ($('input[data-f]:not([type=checkbox]), select[data-f]', el) || go).focus(); });
+      return;
+    }
     const fields = $$('input[data-f]:not([type=checkbox]), select[data-f], #go', el);
     (fields[fields.indexOf(e.target) + 1] || go).focus();
   });
@@ -242,10 +281,13 @@ async function openScreen(which) {
         if (x) put(x, start(f));
       }
       if (form.ask_quantity) $('#qty').value = 1;
+      // Ready for the next scan.
+      if (find) { record = null; $('#scan').value = ''; $('#found').innerHTML = ''; $('#scan').focus(); }
       await preview(true);
     } catch (err) { say('Not printed: ' + why(err), 'err'); go.disabled = false; }
   });
   preview(true);
+  if (find) $('#scan').focus();
 }
 
 if (key) showList(); else askKey();

@@ -39,6 +39,14 @@ Add the page to the phone's home screen to open it like an app.
 - A form looks as it does in the print station: fields, pick lists, big
   buttons, tick boxes, dates. A weight has a **Weigh** button. It reads the
   scale of the computer, not anything on the phone.
+- **A label with a data source** (a spreadsheet, a database, Odoo) starts
+  with *Scan or type to find the record*. Scan a barcode with a scanner
+  that types, or type a few letters. A value that is exactly what you
+  scanned is taken at once; otherwise the page shows the first eight records
+  that match, and you tap one. The picture then shows the label with that
+  record. *How many* is multiplied by the quantity column of the data
+  source, when it has one. After the print the box is empty again, ready
+  for the next scan.
 - After the print the screen is ready for the next label. Fields with *Keep
   answer* (forms) or *Remember* (labels) keep what you typed.
 - **Your name** (asked together with the key, optional) is written in the
@@ -53,10 +61,9 @@ history.
 
 ## What it cannot do
 
-- **Labels that take their values from a data source** (a spreadsheet, a
-  database, Odoo) cannot be printed from the page yet, because the page
-  cannot choose records. Print them at the computer, or give the label
-  questions instead.
+- From a label with a data source it prints **one record at a time**. A
+  whole list, or a range of it, prints at the computer.
+- A **form** cannot use a data source: only a label on its own can.
 - It does not change labels, forms or settings, and it does not show the
   print history.
 - It does not use the camera of the phone to scan barcodes into a field.
@@ -78,6 +85,13 @@ history.
   computer out until it gets the new key.
 - The QR code holds the key. Do not leave it on the screen, and do not print
   it for everyone to see.
+- **Records**: whoever has the key can search the data sources of the
+  labels in the labels folder, and so read their records, eight at a time.
+  The data is read by the computer, with its own saved connections; no
+  password of a database or of Odoo goes to the phone. The computer reads
+  the data when the label is opened and again when it is older than two
+  minutes, and it prints only a record that is in the data at that moment,
+  not what the phone remembers.
 - The page itself holds no secrets and can be opened without the key. It
   shows nothing of the computer until the right key is typed. A wrong key is
   answered slowly, to slow down guessing.
@@ -95,6 +109,8 @@ The page uses requests that your own programs can use too, with the same
 |---|---|
 | `GET /api/forms` | The forms in the labels folder: `[{"name", "folder"}]` |
 | `POST /api/screen` with `{"form": "Goods in"}` or `{"label": "Stores/Part tag"}` | The form, or the questions of the label as a form: fields, kinds, choices |
+| `POST /api/screen/find` with `{"label": "Stock label", "text": "P-1"}` | For a label with a data source (`/api/screen` then has `"find": {"columns", "records"}`): `{"columns", "hits", "total", "one"}`. `hits` are the first eight records, each a list of values; `one` says that the text is exactly a value of one record |
 | `POST /api/screen/preview` with also `"values": {…}, "quantity": 2` | What would print: for each label its name, number, picture (SVG) and what is wrong |
 | `POST /api/screen/print` with also `"printer": "Godex", "by": "Jacob"` | Prints. The answer has `text`, `waiting` and the print `records` |
+| the last two, for a label with a data source, with also `"record": ["P-1", "Bolt", "2"]` | The record to show or print: one of the `hits`, as it came. It is refused when it is not in the data any more |
 | `POST /api/weigh` with `{"scale": "*", "unit": "g", "decimals": 0}` | Reads a scale of the computer: `{"text": "1250"}` |

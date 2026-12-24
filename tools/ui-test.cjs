@@ -948,6 +948,40 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       assert.deepEqual([h.count, h.first.bin, h.first.size], [3, 'C', 'Large']);
       await mshot('phone-printed');
 
+      // A label with a data source: find the record by a scan or by typing, then print it.
+      fs.writeFileSync(path.join(tmp, 'phone-parts.csv'), 'part,name,qty\nP-1,Bolt,2\nP-2,Bolt long,1\nP-3,Washer,0\n');
+      const col = (name, column) => ({ name, source: 'field', column, default: '' });
+      await api('write_label', { path: path.join(tmp, 'labels/Phone/Stock label.lfl'), label: { ...base, name: 'Stock label', objects: [{ ...base.objects[0], kind: { ...base.objects[0].kind, text: 'PART {pn} {what}' } }], variables: [col('pn', 'part'), col('what', 'name')],
+        data_source: { kind: 'csv', path: path.join(tmp, 'phone-parts.csv'), quantity_column: 'qty' } } });
+      await m.click('#back');
+      await m.click('#list [data-label="Phone/Stock label"]');
+      await m.waitForSelector('#scan:focus');
+      assert.equal(await m.textContent('#found'), '3 records');
+      await m.waitForFunction(() => document.querySelector('#go').disabled);
+      await m.fill('#scan', 'bol');
+      await m.waitForFunction(() => document.querySelectorAll('#found [data-row]').length === 2);
+      await m.press('#scan', 'Enter');
+      await m.waitForSelector('#msg.err:has-text("2 records match. Choose one.")');
+      await mshot('phone-find');
+      await m.tap('#found [data-row="1"]');
+      await m.waitForFunction(() => document.querySelector('#prev figcaption')?.textContent === '1 × Stock label' && document.querySelector('#prev').textContent.includes('PART P-2 Bolt long') && !document.querySelector('#go').disabled);
+      // A record with a quantity of 0 does not print.
+      await m.fill('#scan', 'p-3');
+      await m.waitForSelector('#msg.err:has-text("The quantity of this record is 0")');
+      assert(await m.isDisabled('#go'));
+      // A scan: the text and Enter. The quantity of the record times how many.
+      await m.fill('#scan', 'P-1');
+      await m.press('#scan', 'Enter');
+      await m.click('#job [data-q="1"]');
+      await m.waitForFunction(() => document.querySelector('#found .found')?.textContent.includes('Bolt') && document.querySelector('#prev figcaption')?.textContent === '4 × Stock label' && document.querySelector('#prev').textContent.includes('PART P-1 Bolt') && !document.querySelector('#go').disabled);
+      await mshot('phone-record');
+      await m.click('#go');
+      await m.waitForSelector('#msg.ok:has-text("Printed 4 labels")', { timeout: 15000 });
+      h = (await api('print_history'))[0];
+      assert.deepEqual([h.label, h.count, h.first.pn, h.first.what, h.by], ['Stock label', 4, 'P-1', 'Bolt', 'Jacob (phone or browser)']);
+      // Ready for the next scan, and nothing prints without one.
+      await m.waitForFunction(() => document.activeElement?.id === 'scan' && document.querySelector('#scan').value === '' && document.querySelector('#go').disabled);
+
       // A new key on the computer: the phone must ask again.
       await api('new_share_key');
       await m.click('#back');

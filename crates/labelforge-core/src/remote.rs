@@ -213,6 +213,10 @@ struct Screen {
     printer: String,
     /// The name the person gave, for the print history.
     by: String,
+    /// A label with a data source: the record to print, as it was found.
+    record: Option<Vec<String>>,
+    /// What to find among the records.
+    text: String,
 }
 
 impl Screen {
@@ -226,6 +230,34 @@ impl Screen {
             Some(m) => Err(("422 Unprocessable Content", format!("This form cannot be used yet. {m}"))),
             None => Ok(f),
         }
+    }
+    /// The records of the data source of a label on its own, if it has one,
+    /// read not longer than `max_age` ago.
+    fn rows(&self, offer: &Offer, max_age: Duration) -> Result<Option<(crate::DataSource, Arc<crate::records::Rows>)>, Refusal> {
+        let failed = |e: String| ("422 Unprocessable Content", e);
+        if !self.form.trim().is_empty() {
+            return Ok(None);
+        }
+        let Some(src) = crate::form::source_of(offer, &self.label).map_err(failed)? else { return Ok(None) };
+        let route = offer.route();
+        let read = route.records.as_ref().ok_or_else(|| failed("This computer cannot read data sources".into()))?;
+        let rows = crate::records::rows(read, &src, max_age).map_err(|e| failed(format!("The data of this label cannot be read: {e}")))?;
+        Ok(Some((src, rows)))
+    }
+    /// The record to print: none for a label without a data source, or why
+    /// the one that was asked for cannot be printed.
+    fn pick(&self, offer: &Offer, max_age: Duration) -> Result<Result<Option<crate::form::Record>, String>, Refusal> {
+        let Some((src, rows)) = self.rows(offer, max_age)? else { return Ok(Ok(None)) };
+        let Some(row) = &self.record else { return Ok(Err("Find the record first".into())) };
+        // Only a record that is in the data now: not what the page remembers.
+        if !rows.rows.contains(row) {
+            return Ok(Err("This record has changed or is gone. Find it again".into()));
+        }
+        Ok(match crate::records::copies(&rows.columns, row, &src.quantity_column, self.quantity.max(1)) {
+            Ok(0) => Err("The quantity of this record is 0".into()),
+            Ok(copies) => Ok(Some(crate::form::Record { values: rows.record(row), copies })),
+            Err(e) => Err(e),
+        })
     }
     fn by(&self) -> String {
         let who: String = self.by.chars().filter(|c| !c.is_control()).take(40).collect();
@@ -314,14 +346,29 @@ fn read_request(r: &mut impl BufRead, offer: &dyn Fn() -> Offer) -> Result<Reply
             let items = offer.labels_dir.as_ref().map(|d| crate::form::list(d)).transpose().map_err(failed)?.unwrap_or_default();
             Ok(items.iter().map(|i| json!({ "name": i.name, "folder": i.group })).collect())
         }
-        ("POST", "/api/screen") => out(Screen::read(&body)?.form(&offer)?),
+        ("POST", "/api/screen") => {
+            let q = Screen::read(&body)?;
+            let mut screen = out(q.form(&offer)?)?;
+            // A label with a data source: read it now, so that the screen starts with today's records.
+            if let Some((_, rows)) = q.rows(&offer, Duration::ZERO)? {
+                screen["find"] = json!({ "columns": rows.columns, "records": rows.rows.len() });
+            }
+            Ok(screen)
+        }
+        ("POST", "/api/screen/find") => {
+            let q = Screen::read(&body)?;
+            let (_, rows) = q.rows(&offer, crate::records::FRESH)?.ok_or_else(|| failed("There are no records to find: this is not a label with a data source".into()))?;
+            out(crate::records::find(&rows, &q.text, 8))
+        }
         ("POST", "/api/screen/preview") => {
             let q = Screen::read(&body)?;
-            out(crate::form::preview(&offer, &q.form(&offer)?, &q.values, q.quantity))
+            let record = q.pick(&offer, Duration::MAX)?;
+            out(crate::form::preview(&offer, &q.form(&offer)?, &q.values, q.quantity, record.as_ref().map(Option::as_ref).map_err(Clone::clone)))
         }
         ("POST", "/api/screen/print") => {
             let q = Screen::read(&body)?;
-            out(crate::form::print(&offer, &q.form(&offer)?, &q.values, q.quantity, &q.printer, &q.by()).map_err(failed)?)
+            let record = q.pick(&offer, crate::records::FRESH)?;
+            out(crate::form::print(&offer, &q.form(&offer)?, &q.values, q.quantity, &q.printer, &q.by(), record.as_ref().map(Option::as_ref).map_err(Clone::clone)).map_err(failed)?)
         }
         ("POST", "/api/weigh") => {
             let w: WeighNow = serde_json::from_slice(&body).map_err(|e| bad(&format!("Not a request to weigh: {e}")))?;
@@ -517,7 +564,7 @@ mod tests {
         assert_eq!((screen["name"].as_str(), screen["labels"][0]["label"].as_str(), screen["ask_quantity"].as_bool()), (Some("Part tag"), Some("Stores/Part tag"), Some(true)));
         assert_eq!(screen["fields"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), f["kind"].as_str().unwrap(), f["required"].as_bool().unwrap())).collect::<Vec<_>>(), [("part", "text", true), ("result", "list", false)]);
         assert_eq!(post("/api/screen", json!({ "form": "goods in" })).1["fields"][0]["caption"], "Part");
-        for (ask, why) in [(json!({ "label": "From a list" }), "data source"), (json!({ "form": "Unfinished" }), "cannot be used yet"), (json!({ "form": "../Goods in" }), "no form called"), (json!({}), "Say which label")] {
+        for (ask, why) in [(json!({ "label": "From a list" }), "cannot read data sources"), (json!({ "form": "Unfinished" }), "cannot be used yet"), (json!({ "form": "../Goods in" }), "no form called"), (json!({}), "Say which label")] {
             let (status, answer) = post("/api/screen", ask);
             assert!(status.contains("422") && answer["error"].as_str().unwrap().contains(why), "{answer}");
         }
@@ -541,6 +588,81 @@ mod tests {
         assert_eq!(api::read_history(&dir.join("history"), 10).len(), 2);
         // No scale on this computer.
         assert_eq!(post("/api/weigh", json!({ "scale": "*" })).1["error"], "No scale is set up on this computer (Settings > Scales)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_phone_finds_a_record_and_prints_it() {
+        let dir = std::env::temp_dir().join(format!("lf-phone-records-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("labels")).unwrap();
+        let field = |name: &str, column: &str| crate::Variable { name: name.into(), source: crate::VarSource::Field { column: column.into(), default: String::new() } };
+        let ask = crate::Variable { name: "lot".into(), source: crate::VarSource::Prompt { prompt: "Lot".into(), default: String::new(), rules: Default::default() } };
+        let source = crate::DataSource { kind: "csv".into(), path: "phone-records-parts.csv".into(), quantity_column: "qty".into(), ..Default::default() };
+        let bin = crate::Label { name: "Bin label".into(), variables: vec![field("pn", "part"), field("what", "name"), ask], data_source: Some(source), ..Default::default() };
+        std::fs::write(dir.join("labels/Bin label.lfl"), bin.to_json()).unwrap();
+
+        // The data of this computer; it changes while the phone is in use.
+        let row = |a: &str, b: &str, c: &str| vec![a.to_string(), b.to_string(), c.to_string()];
+        let table = Arc::new(Mutex::new(vec![row("A-100", "Bracket", "2"), row("A-1000", "Bracket, long", "1"), row("B-7", "Shaft", "0")]));
+        let (data, reads) = (table.clone(), Arc::new(Mutex::new(0)));
+        let count = reads.clone();
+        let read: crate::records::Read = Arc::new(move |src| {
+            assert_eq!(src.path, "phone-records-parts.csv");
+            *count.lock().unwrap() += 1;
+            Ok(crate::records::Rows { columns: vec!["part".into(), "name".into(), "qty".into()], rows: data.lock().unwrap().clone() })
+        });
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let raw = Printer { name: "Godex".into(), host: "127.0.0.1".into(), port: l.local_addr().unwrap().port(), dpi: 203, ..Default::default() };
+        std::thread::spawn(move || l.incoming().flatten().for_each(|mut c| { let _ = c.read_to_end(&mut Vec::new()); }));
+        let key = new_key().unwrap();
+        let route = crate::queue::Route { records: Some(read), ..crate::queue::Route::plain(&dir.join("history")) };
+        let offer = Offer { key: key.clone(), printers: vec![raw], history_dir: dir.join("history"), counter_dir: dir.join("counters"), labels_dir: Some(dir.join("labels")), route: Some(route), ..Default::default() };
+        let server = serve("127.0.0.1:0", move || offer.clone()).unwrap();
+        let post = |path: &str, body: Value| { let (status, _, text) = browse(server.port, "POST", path, &key, &body.to_string()); (status, serde_json::from_str::<Value>(&text).unwrap()) };
+
+        // The screen says that a record is found first, and reads the data.
+        let (status, screen) = post("/api/screen", json!({ "label": "Bin label" }));
+        assert_eq!(status, "HTTP/1.1 200 OK", "{screen}");
+        assert_eq!(screen["find"], json!({ "columns": ["part", "name", "qty"], "records": 3 }));
+        assert_eq!(screen["fields"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(), ["lot"]);
+        // A scan is one record; typing gives a choice. The data is not read again for it.
+        let (_, found) = post("/api/screen/find", json!({ "label": "Bin label", "text": "a-100" }));
+        assert_eq!((found["one"].as_bool(), found["hits"].clone()), (Some(true), json!([["A-100", "Bracket", "2"]])));
+        let (_, found) = post("/api/screen/find", json!({ "label": "Bin label", "text": "brack" }));
+        assert_eq!((found["one"].as_bool(), found["total"].as_u64(), found["hits"].as_array().map(Vec::len)), (Some(false), Some(2), Some(2)));
+        assert_eq!(*reads.lock().unwrap(), 1);
+
+        // The picture: nothing without a record, then the record's values and its quantity.
+        let (_, shown) = post("/api/screen/preview", json!({ "label": "Bin label", "values": { "lot": "L1" }, "quantity": 3 }));
+        assert_eq!(shown[0]["errors"], json!(["Find the record first"]));
+        let (_, shown) = post("/api/screen/preview", json!({ "label": "Bin label", "values": { "lot": "L1" }, "quantity": 3, "record": ["A-100", "Bracket", "2"] }));
+        assert_eq!((shown[0]["copies"].as_u64(), shown[0]["errors"].as_array().map(Vec::len)), (Some(6), Some(0)), "{shown}");
+
+        // Printing: the quantity of the record times how many, with the record and the answer.
+        let (status, done) = post("/api/screen/print", json!({ "label": "Bin label", "values": { "lot": "L1" }, "quantity": 3, "record": ["A-100", "Bracket", "2"], "by": "Jacob" }));
+        assert_eq!(status, "HTTP/1.1 200 OK", "{done}");
+        let first = &done["records"][0]["first"];
+        assert_eq!((done["text"].as_str(), first["pn"].as_str(), first["what"].as_str(), first["lot"].as_str()), (Some("Printed 6 labels"), Some("A-100"), Some("Bracket"), Some("L1")));
+        // Not printed: no record, a quantity of 0, a record that the page made up or that is gone.
+        for (ask, why) in [
+            (json!({ "label": "Bin label" }), "Find the record first"),
+            (json!({ "label": "Bin label", "record": ["B-7", "Shaft", "0"] }), "The quantity of this record is 0"),
+            (json!({ "label": "Bin label", "record": ["Z-1", "Made up", "500"] }), "This record has changed or is gone. Find it again"),
+        ] {
+            let (status, answer) = post("/api/screen/print", ask);
+            assert!(status.contains("422") && answer["error"] == why, "{answer}");
+        }
+        // Opening the screen again reads the data again: a record that was changed is not printed as it was.
+        table.lock().unwrap()[0] = row("A-100", "Bracket", "9");
+        assert_eq!(post("/api/screen", json!({ "label": "Bin label" })).0, "HTTP/1.1 200 OK");
+        assert_eq!(*reads.lock().unwrap(), 2);
+        assert_eq!(post("/api/screen/print", json!({ "label": "Bin label", "record": ["A-100", "Bracket", "2"] })).1["error"], "This record has changed or is gone. Find it again");
+        // A label without a data source has nothing to find.
+        std::fs::write(dir.join("labels/Plain.lfl"), crate::Label { name: "Plain".into(), ..Default::default() }.to_json()).unwrap();
+        assert!(post("/api/screen/find", json!({ "label": "Plain", "text": "x" })).1["error"].as_str().unwrap().contains("not a label with a data source"));
+        assert_eq!(post("/api/screen", json!({ "label": "Plain" })).1.get("find"), None);
+        assert_eq!(api::read_history(&dir.join("history"), 10).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

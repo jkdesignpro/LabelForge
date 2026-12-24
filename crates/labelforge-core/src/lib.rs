@@ -14,6 +14,7 @@ pub mod pdf_in;
 pub mod printer;
 pub mod queue;
 pub mod raster;
+pub mod records;
 pub mod remote;
 pub mod render;
 pub mod scale;

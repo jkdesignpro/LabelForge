@@ -198,7 +198,7 @@ impl App {
     /// Backup printers and the queue, for every way of printing.
     fn route(&self) -> queue::Route {
         // The route lives in long-running services: it must not keep the app alive.
-        let (a, b, c) = (Arc::downgrade(&self.0), Arc::downgrade(&self.0), Arc::downgrade(&self.0));
+        let (a, b, c, d) = (Arc::downgrade(&self.0), Arc::downgrade(&self.0), Arc::downgrade(&self.0), Arc::downgrade(&self.0));
         queue::Route {
             history: self.history_dir().unwrap_or_default(),
             queue: self.queue_dir(),
@@ -212,6 +212,12 @@ impl App {
                 }
             }),
             weigh: Some(Arc::new(move |name| App(c.upgrade().ok_or("LabelForge is closing")?).weigh(name))),
+            records: Some(Arc::new(move |src| {
+                let app = App(d.upgrade().ok_or("LabelForge is closing")?);
+                let conn = if src.connection.is_empty() { None } else { app.connection(&src.connection) };
+                let loaded = crate::load_filtered(src, conn.as_ref())?;
+                Ok(labelforge_core::records::Rows { columns: loaded.columns, rows: loaded.rows })
+            })),
         }
     }
 
@@ -852,14 +858,14 @@ impl App {
             }
             "form_preview" => {
                 let f: form::Form = get(a, "form")?;
-                out(form::preview(&self.offer(), &f, &get(a, "values")?, a.get("quantity").and_then(Value::as_u64).unwrap_or(1) as u32))
+                out(form::preview(&self.offer(), &f, &get(a, "values")?, a.get("quantity").and_then(Value::as_u64).unwrap_or(1) as u32, Ok(None)))
             }
             "print_form" => {
                 let f = form::read(&self.form_file(text(a, "path"))?)?;
                 if let Some(m) = f.mistakes().first() {
                     return Err(format!("This form cannot be used yet. {m}"));
                 }
-                out(form::print(&self.offer(), &f, &get(a, "values")?, a.get("quantity").and_then(Value::as_u64).unwrap_or(1) as u32, text(a, "printer"), &self.user_name())?)
+                out(form::print(&self.offer(), &f, &get(a, "values")?, a.get("quantity").and_then(Value::as_u64).unwrap_or(1) as u32, text(a, "printer"), &self.user_name(), Ok(None))?)
             }
             "list_templates" => out(library::templates(&self.library_dir()?)?),
             "save_template" => out(library::save_template(&self.library_dir()?, text(a, "name"), &get::<Label>(a, "label")?)?),
