@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="group_station" model="res.groups">
+        <field name="name">LabelForge: print station</field>
+        <field name="comment">The user whose API key LabelForge uses may fetch print jobs.</field>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+    <record id="stock.group_stock_manager" model="res.groups">
+        <field name="implied_ids" eval="[(4, ref('group_station'))]"/>
+    </record>
+</odoo>

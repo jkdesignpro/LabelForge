@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_job_list" model="ir.ui.view">
+        <field name="name">labelforge.job.list</field>
+        <field name="model">labelforge.job</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" decoration-danger="state == 'failed'" decoration-muted="state == 'cancel'">
+                <header>
+                    <button name="action_again" type="object" string="Print again"/>
+                    <button name="action_cancel" type="object" string="Cancel waiting jobs"/>
+                </header>
+                <field name="create_date" string="Time"/>
+                <field name="label_id"/>
+                <field name="source"/>
+                <field name="total"/>
+                <field name="printer_id"/>
+                <field name="create_uid" string="By"/>
+                <field name="first" optional="show"/>
+                <field name="last" optional="show"/>
+                <field name="state" widget="badge" decoration-success="state == 'done'" decoration-info="state in ('queued', 'printing')" decoration-danger="state == 'failed'"/>
+                <field name="message"/>
+                <button name="action_again" type="object" string="Print again" icon="print" invisible="state not in ('done', 'failed', 'cancel')"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_job_search" model="ir.ui.view">
+        <field name="name">labelforge.job.search</field>
+        <field name="model">labelforge.job</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="source"/>
+                <field name="label_id"/>
+                <field name="printer_id"/>
+                <filter name="waiting" string="Waiting" domain="[('state', 'in', ('queued', 'printing'))]"/>
+                <filter name="failed" string="Failed" domain="[('state', '=', 'failed')]"/>
+                <separator/>
+                <filter name="date" string="Date" date="create_date"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_jobs" model="ir.actions.act_window">
+        <field name="name">Label print jobs</field>
+        <field name="res_model">labelforge.job</field>
+        <field name="view_mode">list</field>
+    </record>
+</odoo>

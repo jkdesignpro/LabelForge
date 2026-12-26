@@ -1,0 +1,43 @@
+[package]
+name = "labelforge-data"
+version = "0.13.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "LabelForge data sources: CSV, Excel/ODS, SQLite, PostgreSQL, MySQL, SQL Server, ODBC and Odoo"
+
+[dependencies]
+labelforge-core = { path = "../labelforge-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+csv = "1"
+calamine = { version = "0.31", features = ["dates"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+postgres = "0.19"
+mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+ureq = { version = "3", features = ["json"] }
+pbkdf2 = "0.12"
+sha2 = "0.10"
+getrandom = "0.3"
+# Weighing scales on a serial port. Without libudev, so that Linux needs no extra package.
+serialport = { version = "4", default-features = false }
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls-tls", "rustls-native-certs"] }
+
+[target.'cfg(windows)'.dependencies]
+odbc-api = "13"
+
+# ODBC on Linux/macOS needs unixODBC installed; off by default
+# (cargo test -p labelforge-data --features odbc-unix).
+[target.'cfg(not(windows))'.dependencies]
+odbc-api = { version = "13", optional = true }
+
+[features]
+odbc-unix = ["dep:odbc-api"]
+
+[dev-dependencies]
+# A mail server with TLS for the tests.
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

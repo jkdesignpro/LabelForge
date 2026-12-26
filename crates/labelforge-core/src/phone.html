@@ -1,0 +1,296 @@
+<!doctype html>
+<!-- LabelForge on a phone or in a browser: choose a label or a form of the
+     computer that shares its printers, answer its questions, print.
+     Free software under the GNU AGPL v3 or later. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>LabelForge</title>
+<style>
+  :root { --bg: #e9e7e2; --panel: #f7f6f3; --ink: #1c1c1c; --muted: #666; --line: #b9b5ac; --accent: #1f5fa8; --err: #b3261e; --ok: #1e6b2f; --wait: #d08a00; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 18px/1.35 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #2b2b2b; color: #eee; position: sticky; top: 0; z-index: 2; }
+  header b { letter-spacing: .04em; }
+  header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #bbb; font-size: 15px; }
+  main { flex: 1; width: 100%; max-width: 980px; margin: 0 auto; padding: 14px; }
+  button, input, select { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 2px; background: #fff; min-height: 48px; padding: 9px 12px; }
+  button { cursor: pointer; }
+  header button { min-height: 38px; padding: 5px 12px; color: var(--ink); }
+  input, select { display: block; width: 100%; font-size: 20px; }
+  input:focus, select:focus { outline: 3px solid var(--accent); outline-offset: -1px; }
+  label, .field > span { display: block; margin-bottom: 12px; font-size: 15px; color: var(--muted); }
+  h1 { margin: 0 0 10px; font-size: 24px; }
+  h3 { margin: 6px 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 17px; grid-column: 1 / -1; }
+  h4 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .hint, .note { color: var(--muted); font-size: 15px; margin: 4px 0 12px; }
+  .list button { display: block; width: 100%; text-align: left; margin-bottom: 6px; padding: 13px 12px; }
+  #found { margin: -6px 0 12px; }
+  #found button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .found { margin: 0; padding: 11px 12px; border-left: 5px solid var(--ok); background: #fff; font-size: 18px; color: var(--ink); overflow-wrap: anywhere; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; }
+  .ffields { display: grid; gap: 0 14px; align-items: start; }
+  .field { margin-bottom: 12px; }
+  .field > span { margin-bottom: 0; }
+  .choices { display: flex; flex-wrap: wrap; gap: 6px; }
+  .choices button { flex: 1 1 90px; font-size: 20px; }
+  .choices button.on, .list button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  label.tick { display: flex; align-items: center; gap: 10px; font-size: 20px; color: var(--ink); padding: 9px 0; }
+  label.tick input { width: 30px; height: 30px; min-height: 0; flex: none; }
+  .row, .qty { display: flex; gap: 6px; }
+  .row input { flex: 1; }
+  .qty input { text-align: center; }
+  .qty button { flex: 0 0 60px; font-size: 26px; padding: 0; }
+  button.go { width: 100%; font-size: 26px; font-weight: 700; padding: 14px; margin-top: 6px; background: var(--ok); color: #fff; border-color: var(--ok); }
+  button.go:disabled { background: #b9b5ac; border-color: #b9b5ac; cursor: default; }
+  figure { margin: 0 0 14px; }
+  figcaption { font-size: 15px; color: var(--muted); margin-bottom: 4px; }
+  figure svg { width: 100%; height: auto; max-height: 40vh; border: 1px solid var(--line); background: #fff; }
+  footer { position: sticky; bottom: 0; padding: 12px 14px; font-size: 19px; background: #d9d6cf; min-height: 50px; }
+  footer:empty { display: none; }
+  footer.ok { background: var(--ok); color: #fff; }
+  footer.err { background: var(--err); color: #fff; }
+  footer.wait { background: var(--wait); color: #fff; }
+  @media (max-width: 700px) { .cols { grid-template-columns: minmax(0, 1fr); } .ffields { grid-template-columns: minmax(0, 1fr) !important; } }
+</style>
+</head>
+<body>
+<header><b>LabelForge</b><span id="where"></span><button id="back" hidden>Back</button><button id="setup" hidden>Key</button></header>
+<main id="main"></main>
+<footer id="msg"></footer>
+<script>
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const why = (e) => (e && e.message) || String(e);
+const keep = {
+  get: (k) => { try { return localStorage.getItem('lf.' + k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem('lf.' + k, v); } catch { /* private window: asked again next time */ } },
+};
+const main = $('#main');
+const say = (t, kind = '') => { const m = $('#msg'); m.textContent = t; m.className = kind; };
+let key = keep.get('key'), printers = [], list = { forms: [], labels: [] };
+
+// A link from the computer's Settings carries the key after the #, which
+// browsers do not send over the network. Keep it and clean the address.
+function keyFromLink() {
+  const found = /[#&]key=([^&]+)/.exec(location.hash);
+  if (!found) return false;
+  key = decodeURIComponent(found[1]);
+  keep.set('key', key);
+  history.replaceState(null, '', location.pathname);
+  return true;
+}
+keyFromLink();
+addEventListener('hashchange', () => { if (keyFromLink()) { say(''); showList(); } });
+
+async function api(method, path, body) {
+  let r;
+  try { r = await fetch(path, { method, headers: { Authorization: 'Bearer ' + key }, body: body ? JSON.stringify(body) : undefined }); } catch { throw new Error('The computer with LabelForge does not answer. Is it on, and is this device on the same network?'); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { askKey('That access key is not right.'); throw new Error('Wrong access key'); }
+  if (!r.ok) throw new Error(j.error || 'The computer refused the request');
+  return j;
+}
+
+// ---------- the key ----------
+function askKey(problem = '') {
+  $('#back').hidden = $('#setup').hidden = true;
+  $('#where').textContent = '';
+  say(problem, problem ? 'err' : '');
+  main.innerHTML = `<h1>Print labels from here</h1>
+    <p class="hint">This page prints on the label printers of the computer that runs LabelForge. Type the access key once. It is in LabelForge on that computer, under Settings, Sharing and automation.</p>
+    <form id="keyform" autocomplete="off"><label>Access key <input id="key" value="${esc(key)}" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="xxxxx-xxxxx-xxxxx-xxxxx"></label>
+    <label>Your name, for the print history <input id="who" value="${esc(keep.get('who'))}" maxlength="40" placeholder="optional"></label>
+    <button class="go">Open</button></form>`;
+  $('#keyform').onsubmit = (e) => {
+    e.preventDefault();
+    key = $('#key').value.trim();
+    keep.set('key', key);
+    keep.set('who', $('#who').value.trim());
+    say('');
+    showList();
+  };
+}
+$('#setup').onclick = () => askKey();
+$('#back').onclick = () => showList();
+
+// ---------- the list ----------
+async function showList() {
+  $('#back').hidden = true;
+  $('#where').textContent = '';
+  main.innerHTML = '<p class="hint">Reading the labels…</p>';
+  try {
+    const [forms, labels, p] = await Promise.all([api('GET', '/api/forms'), api('GET', '/api/labels'), api('GET', '/api/printers')]);
+    list = { forms, labels };
+    printers = p.map((x) => x.name);
+  } catch (e) { if (why(e) !== 'Wrong access key') { main.innerHTML = '<button id="again">Try again</button>'; $('#again').onclick = showList; say(why(e), 'err'); } return; }
+  $('#setup').hidden = false;
+  main.innerHTML = '<input id="find" type="search" placeholder="Find a label…" autocomplete="off"><div id="list" class="list"></div>';
+  $('#find').oninput = drawList;
+  drawList();
+}
+const full = (i) => (i.folder ? `${i.folder}/${i.name}` : i.name);
+function drawList() {
+  const q = $('#find').value.trim().toLowerCase();
+  const has = (i) => !q || full(i).toLowerCase().includes(q);
+  const forms = list.forms.filter(has), labels = list.labels.filter(has);
+  let h = forms.length ? '<h4>Forms</h4>' + forms.map((f) => `<button data-form="${esc(full(f))}">${esc(f.name)}</button>`).join('') : '';
+  let folder = null;
+  for (const l of labels) {
+    if (l.folder !== folder) { folder = l.folder; h += `<h4>${esc(folder || 'Labels')}</h4>`; }
+    h += `<button data-label="${esc(full(l))}">${esc(l.name)}</button>`;
+  }
+  $('#list').innerHTML = h || '<p class="hint">No labels here. Labels and forms come from the labels folder of the computer (Settings, Folders).</p>';
+}
+main.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-form], [data-label]');
+  if (b) openScreen(b.dataset.form !== undefined ? { form: b.dataset.form } : { label: b.dataset.label });
+});
+
+// ---------- a label or a form ----------
+const today = () => new Date().toLocaleDateString('sv-SE');
+const ticked = (v) => /^(1|true|on|yes)$/i.test(v || '');
+const start = (f) => (f.kind === 'weight' ? '' : f.kind === 'date' && /^today$/i.test(f.default || '') ? today() : f.default || '');
+function fieldHtml(f) {
+  const cap = esc(f.caption || f.name) + (f.required ? ' *' : '');
+  const n = `data-f="${esc(f.name)}"`;
+  const v = start(f), opts = f.options || [];
+  switch (f.kind) {
+    case 'heading': return `<h3>${esc(f.caption)}</h3>`;
+    case 'number': return `<label>${cap} <input ${n} inputmode="decimal" value="${esc(v)}" autocomplete="off"></label>`;
+    case 'list': return `<label>${cap} <select ${n}>${f.required && opts.includes(v) ? '' : '<option></option>'}${opts.map((o) => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+    case 'buttons': return `<div class="field"><span>${cap}</span><div class="choices" ${n} data-value="${esc(opts.includes(v) ? v : '')}">${opts.map((o) => `<button type="button" data-choice="${esc(o)}" class="${o === v ? 'on' : ''}">${esc(o)}</button>`).join('')}</div></div>`;
+    case 'check': return `<label class="tick"><input type="checkbox" ${n} ${ticked(v) ? 'checked' : ''}> ${cap}</label>`;
+    case 'date': return `<label>${cap} <input type="date" ${n} value="${esc(v)}"></label>`;
+    case 'weight': return `<label>${cap} <span class="row"><input ${n} inputmode="decimal" data-scale="${esc(f.scale || '*')}" data-unit="${esc(f.unit || '')}" data-dec="${f.decimals ?? ''}" placeholder="weighed when you print" autocomplete="off"><button type="button" data-weigh>Weigh</button></span></label>`;
+    default: return `<label>${cap} <input ${n} value="${esc(v)}" autocomplete="off" autocapitalize="none"></label>`;
+  }
+}
+const answer = (x) => (x.type === 'checkbox' ? (x.checked ? '1' : '') : x.classList.contains('choices') ? x.dataset.value : x.value);
+const values = (el) => Object.fromEntries($$('[data-f]', el).map((x) => [x.dataset.f, answer(x)]));
+function put(x, v) {
+  if (x.type === 'checkbox') x.checked = ticked(v);
+  else if (x.classList.contains('choices')) { x.dataset.value = v; for (const b of $$('button', x)) b.classList.toggle('on', b.dataset.choice === v); } else x.value = v;
+}
+
+async function openScreen(which) {
+  say('');
+  let form;
+  try { form = await api('POST', '/api/screen', which); } catch (e) { say(why(e), 'err'); return; }
+  $('#back').hidden = false;
+  $('#where').textContent = form.name;
+  const cols = Math.min(3, Math.max(1, form.columns || 1));
+  const last = keep.get('printer');
+  // A label with a data source: the record is found first, by a scan or by typing.
+  const find = form.find;
+  main.innerHTML = `<h1>${esc(form.name)}</h1>${form.note ? `<p class="note">${esc(form.note)}</p>` : ''}<div class="cols"><form id="job" autocomplete="off">
+      ${find ? `<label>Scan or type to find the record <input id="scan" type="search" enterkeyhint="search" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${esc(find.columns.slice(0, 3).join(', '))}…"></label><div id="found" class="list"><p class="hint">${find.records} record${find.records === 1 ? '' : 's'}</p></div>` : ''}
+      <div class="ffields" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr))">${form.fields.map(fieldHtml).join('')}</div>
+      ${form.ask_quantity ? '<label>How many <span class="qty"><button type="button" data-q="-1">−</button><input id="qty" type="number" min="1" max="10000" value="1"><button type="button" data-q="1">+</button></span></label>' : ''}
+      ${form.printer ? '' : `<label>Printer <select id="printer">${printers.map((p) => `<option ${p === last ? 'selected' : ''}>${esc(p)}</option>`).join('') || '<option value="">No printer is set up on the computer</option>'}</select></label>`}
+      <button class="go" id="go">Print</button></form><div id="prev"></div></div>`;
+  const el = $('#job'), go = $('#go');
+  const quantity = () => (form.ask_quantity ? Math.max(1, parseInt($('#qty').value, 10) || 1) : 1);
+  let record = null;
+  const ask = () => ({ ...which, values: values(el), quantity: quantity(), ...(find && record ? { record } : {}) });
+  let seq = 0, timer = 0, fseq = 0, ftimer = 0;
+  async function preview(quiet = false) {
+    const s = ++seq;
+    try {
+      const shown = await api('POST', '/api/screen/preview', ask());
+      if (s !== seq || !el.isConnected) return;
+      $('#prev').innerHTML = shown.filter((x) => x.svg).map((x) => `<figure><figcaption>${x.copies} × ${esc(x.label)}</figcaption>${x.svg}</figure>`).join('');
+      const bad = shown.flatMap((x) => x.errors);
+      go.disabled = bad.length > 0;
+      if (bad.length && !quiet) say(bad.join('; '), 'err'); else if ($('#msg').className === 'err' && !quiet) say('');
+    } catch (e) { if (s === seq && el.isConnected) { go.disabled = true; say(why(e), 'err'); } }
+  }
+  // Not a request for every letter that is typed.
+  const soon = () => { clearTimeout(timer); timer = setTimeout(preview, 300); };
+  const line = (row) => esc(row.filter((v) => v !== '').slice(0, 5).join('  ·  '));
+  function choose(row) {
+    record = row;
+    $('#found').innerHTML = `<p class="found">${line(row)}</p>`;
+    say('');
+    return preview();
+  }
+  /** Look for the record. With Enter, as a scanner sends it, one match is taken. */
+  async function look(enter) {
+    clearTimeout(ftimer);
+    const s = ++fseq, text = $('#scan').value.trim();
+    if (!text) { record = null; $('#found').innerHTML = ''; preview(true); return false; }
+    try {
+      const f = await api('POST', '/api/screen/find', { ...which, text });
+      if (s !== fseq || !el.isConnected) return false;
+      if (f.one || (enter && f.total === 1)) { await choose(f.hits[0]); return true; }
+      record = null;
+      $('#found').innerHTML = f.hits.map((r, i) => `<button type="button" data-row="${i}">${line(r)}</button>`).join('') + (f.total > f.hits.length ? `<p class="hint">and ${f.total - f.hits.length} more. Type more to narrow it down.</p>` : '') + (f.total ? '' : `<p class="hint">Nothing found for ${esc(text)}</p>`);
+      for (const b of $$('#found [data-row]')) b.onclick = () => choose(f.hits[+b.dataset.row]);
+      if (enter) say(f.total ? `${f.total} records match. Choose one.` : `Nothing found for ${text}`, 'err');
+      preview(true);
+    } catch (e) { if (s === fseq && el.isConnected) say(why(e), 'err'); }
+    return false;
+  }
+  el.addEventListener('input', (e) => {
+    if (e.target.id !== 'scan') return soon();
+    clearTimeout(ftimer);
+    ftimer = setTimeout(() => look(false), 250);
+  });
+  el.addEventListener('click', async (e) => {
+    const t = e.target;
+    if (t.dataset.q) { $('#qty').value = Math.max(1, (parseInt($('#qty').value, 10) || 1) + +t.dataset.q); soon(); }
+    if (t.dataset.choice !== undefined) { put(t.parentElement, t.dataset.choice); soon(); }
+    if (t.dataset.weigh !== undefined) {
+      const input = t.previousElementSibling, d = input.dataset;
+      t.disabled = true; input.value = ''; input.placeholder = 'weighing…';
+      try { input.value = (await api('POST', '/api/weigh', { scale: d.scale, unit: d.unit, decimals: d.dec === '' ? null : +d.dec })).text; say(''); } catch (err) { say(why(err), 'err'); }
+      input.placeholder = 'weighed when you print';
+      t.disabled = false;
+      soon();
+    }
+  });
+  // Enter goes to the next field; printing is from the button only.
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.target === go) return;
+    e.preventDefault();
+    if (e.target.id === 'scan') {
+      look(true).then((found) => { if (found) ($('input[data-f]:not([type=checkbox]), select[data-f]', el) || go).focus(); });
+      return;
+    }
+    const fields = $$('input[data-f]:not([type=checkbox]), select[data-f], #go', el);
+    (fields[fields.indexOf(e.target) + 1] || go).focus();
+  });
+  el.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (go.disabled) return;
+    go.disabled = true; // no double prints from a double tap
+    clearTimeout(timer);
+    try {
+      const printer = form.printer || $('#printer').value;
+      if (!form.printer) keep.set('printer', printer);
+      say($$('[data-scale]', el).some((x) => !x.value.trim()) ? 'Weighing…' : 'Printing…');
+      const done = await api('POST', '/api/screen/print', { ...ask(), printer, by: keep.get('who') });
+      say(done.text, done.waiting ? 'wait' : 'ok');
+      for (const f of form.fields) {
+        const x = !f.keep && f.name && $$('[data-f]', el).find((y) => y.dataset.f === f.name);
+        if (x) put(x, start(f));
+      }
+      if (form.ask_quantity) $('#qty').value = 1;
+      // Ready for the next scan.
+      if (find) { record = null; $('#scan').value = ''; $('#found').innerHTML = ''; $('#scan').focus(); }
+      await preview(true);
+    } catch (err) { say('Not printed: ' + why(err), 'err'); go.disabled = false; }
+  });
+  preview(true);
+  if (find) $('#scan').focus();
+}
+
+if (key) showList(); else askKey();
+</script>
+</body>
+</html>
